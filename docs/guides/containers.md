@@ -31,7 +31,7 @@ If the container fails to start after creation, Innovate removes the newly creat
 
 ## Inspector tabs
 
-Clicking a container opens the five-tab inspector on the right, with quick icon buttons in its header for lifecycle actions, **Rename**, and **Remove**.
+Clicking a container opens the five-tab inspector on the right, with quick icon buttons in its header for lifecycle actions (**Start**, **Stop**, **Restart**, **Pause**, or **Resume** depending on state), **Rename**, and **Remove** (**Kill** is in the row context menu).
 
 ### Details
 
@@ -42,7 +42,7 @@ Shows an ownership banner with a one-click jump to **Open resource** (for Aspire
 Streams the container's last 2,000 lines and follows new output live (up to 20,000 lines kept in memory), automatically resuming across container restarts without duplicating lines.
 
 - **Search**: inline find bar with match count and next/previous navigation.
-- **Controls**: toggle line wrap, toggle timestamps, toggle **Follow** (scrolling up pauses follow and shows a **Jump to end** bar), **Clear logs** (clears Innovate's in-memory view only), and **Save logs** to a `.log` or `.txt` file.
+- **Controls**: toggle **Wrap lines** (overrides the [Settings](/guides/settings) preference for this view), toggle **Show timestamps**, toggle **Follow** (scrolling up pauses follow and shows a **Jump to end** bar), **Clear logs** (clears Innovate's in-memory view only), and **Save logs** to a `.log` or `.txt` file.
 
 ### Inspect
 
@@ -54,7 +54,7 @@ Displays three sections:
 
 ### Terminal
 
-Runs shell commands inside a running container via Docker exec (`/bin/sh -c <command>`), streaming stdout and stderr with ANSI color support.
+Runs shell commands inside a running container via Docker exec (`/bin/sh -c <command>`), streaming stdout and stderr with ANSI color support. Images without `/bin/sh` (such as distroless or scratch images) cannot run shell commands here.
 
 <AppScreenshot
   name="container-terminal"

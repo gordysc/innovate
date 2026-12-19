@@ -8,8 +8,8 @@ Run `make check/all` before opening or updating a pull request. It runs these th
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 CI (`.github/workflows/ci.yml`) runs these checks on `ubuntu-latest` with `--locked` on every push to `main` and every pull request, unless only `docs/` and Markdown files changed. `THIRD_PARTY_NOTICES.md` still runs them, because the app compiles it in.

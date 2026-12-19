@@ -75,10 +75,10 @@ Structured logs, traces, and metrics come from the running AppHost's dashboardâ€
 
 ## Diagnostics and debug logs
 
-To see detailed backend logs when filing a bug report, run Innovate from a terminal with `INNOVATE_LOG`:
+By default, Innovate logs at `warn,innovate=info`. To see detailed logs when filing a bug report, run Innovate from a terminal with `INNOVATE_LOG`:
 
 ```sh
-INNOVATE_LOG=info,innovate_docker=debug,innovate_aspire=debug innovate
+INNOVATE_LOG=info,innovate=debug,innovate_docker=debug,innovate_aspire=debug innovate
 ```
 
 Logs go to stderr. Tokens, API keys, and passwords are redacted before logging, but always review terminal output before sharing it publicly.

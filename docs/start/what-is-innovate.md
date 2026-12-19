@@ -8,7 +8,7 @@ Innovate is written in Rust and rendered on the GPU with [Rune](https://github.c
 
 **Aspire**
 
-- Discover, start, stop, restart, and create .NET 11 AppHosts, and add hosting integrations from [AppHosts](/guides/apphosts).
+- Discover, start, stop, restart, and create .NET 11 AppHosts, add hosting integrations, and export telemetry to a `.zip` archive from [AppHosts](/guides/apphosts).
 - Inspect running services in a nested table or an interactive dependency graph on [Resources](/guides/resources).
 - Read live stdout and stderr in [Console](/guides/logs#console-output) and filter OpenTelemetry records in [Structured logs](/guides/logs#structured-logs).
 - Open request waterfalls in [Traces](/guides/traces) and chart counters, gauges, and histograms in [Metrics](/guides/metrics).
@@ -18,7 +18,7 @@ Innovate is written in Rust and rendered on the GPU with [Rune](https://github.c
 - Run, stop, pause, rename, inspect, and remove [Containers](/guides/containers), with live CPU, memory, network, and disk charts, logs, and a shell.
 - Manage [Compose](/guides/compose) stacks with per-service status and resource totals.
 - Pull, tag, inspect layers of, and prune [Images](/guides/images).
-- Create, inspect, and prune [Volumes and networks](/guides/volumes-and-networks), and attach or detach containers from networks.
+- Create, inspect, and prune [Volumes and networks](/guides/volumes-and-networks), attach or detach containers from networks, and prune the Docker build cache from [Overview](/guides/overview).
 
 **Together**
 
@@ -32,6 +32,6 @@ Docker and Aspire are independent inside Innovate. If you only use Docker, every
 
 ## Next steps
 
-- [Install Innovate](/start/install) on Linux, macOS, or Windows.
+- [Install Innovate](/start/install) on Linux, or build from source on macOS or Windows.
 - Try every screen without Docker or .NET in [First run and demo mode](/start/first-run).
 - Read [Architecture](/architecture/overview) to see how the app is built.

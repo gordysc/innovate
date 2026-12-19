@@ -1,6 +1,6 @@
 # Metrics
 
-The Metrics page browses OpenTelemetry instruments reported by the selected AppHost, plots kind-aware time-series charts, and lists timestamped values. Metrics are read directly from the dashboard's SQLite database; see [The Aspire backend](/architecture/aspire-backend#metrics-from-the-sqlite-database) for how this works.
+The Metrics page browses OpenTelemetry instruments reported by the selected AppHost, plots kind-aware time-series charts, and lists timestamped values. Metrics are read directly from the dashboard's SQLite database; see [The Aspire backend](/architecture/aspire-backend#what-comes-from-the-sqlite-metrics-database) for how this works.
 
 <AppScreenshot
   name="metrics-counter"
@@ -25,7 +25,7 @@ Use the controls strip to shape the chart:
 - **Time window**: `1 min`, `5 min`, `15 min` (default), `30 min`, `1 hour`, `3 hours`, `6 hours`, or `12 hours`.
 - **Counter mode** (for monotonic counters): switch between **Rate** (per second) and **Total**.
 - **Histogram mode** (for histograms): switch between **Percentiles** (`P50`, `P90`, `P99`) and **Count**.
-- **Split series** (when dimensions exist): view **Combined**, **All attributes**, or **Split by `<attribute>`** to plot one line per dimension value.
+- **Split series** (when dimensions exist): view **Combined** (default), **All attributes**, or **Split by `<attribute>`** to plot one line per dimension value.
 - **Attribute filters**: filter to a specific value for any dimension that has multiple values.
 
 Summary tiles above the chart show **Latest**, **Min**, **Average**, and **Max** for a single series, or the latest value per series when plotting multiple lines. Hover across the line chart to inspect individual time buckets.

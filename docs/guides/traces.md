@@ -11,7 +11,7 @@ Filter the list using:
 - **Search**: matches trace title, trace ID, root resource, service names, span names, status messages, and span attributes. Press <kbd>Esc</kbd> to clear.
 - **Resource**: show only traces that touch a specific service.
 - **Minimum duration**: **Any duration**, `≥ 10 ms`, `≥ 50 ms`, `≥ 100 ms`, `≥ 500 ms`, or `≥ 1 s`.
-- **Errors only**: toggle to show only traces containing at least one error span.
+- **Errors only**: toggle (labeled **Errors (N)** when error traces exist) to show only traces containing at least one error span.
 - **Pause / Resume**: freezes the list to the set of trace IDs visible when paused so new requests do not shift rows while you investigate.
 
 ## Trace waterfall and span inspector
@@ -33,6 +33,6 @@ Click or open any trace row to switch into the waterfall view.
   - **Span metadata**: service, instance, kind (`Server`, `Client`, `Internal`, `Producer`, `Consumer`), instrumentation scope, span ID, and parent ID.
   - **Attributes and events**: all span attributes and timestamped span events.
   - **Links**: clickable links to related traces or spans.
-  - **Correlated logs**: log entries belonging to this trace or span.
+  - **Correlated logs**: log entries belonging to this span (click a log to open it in [Structured logs](/guides/logs#structured-logs), or click **View all N trace logs** when the trace has more).
 
-Click **Traces** (or the back arrow in narrow windows) to return to the traces list.
+Click **Traces** (or the back arrow in narrow windows) to return to the traces list. Pressing <kbd>Esc</kbd> closes the span inspector first, and pressing <kbd>Esc</kbd> again returns to the traces list.

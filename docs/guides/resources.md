@@ -20,9 +20,9 @@ Use the filter bar below the toolbar to narrow down resources:
 
 ## Table view
 
-In **Table** mode, resources with a `Parent` relationship nest under their parent row (for example, `shopdb` under `postgres`) with expand and collapse arrows. Columns adapt to the available panel width: **Name**, **State**, **Started**, **Source**, **URLs** (clickable web links), and **Actions** (start/stop, restart, open console, and inspect).
+In **Table** mode, resources with a `Parent` relationship nest under their parent row (for example, `shopdb` under `postgres`) with expand and collapse arrows. Columns adapt to the available panel width: **Name**, **State**, **Started**, **Source**, **URLs** (clickable web links), and **Actions** (start/stop, restart, open console, and **More actions**, which opens the inspector).
 
-Right-click any row for a context menu with all resource commands, jump links to **Console**, **Structured logs**, **Traces**, **Metrics**, **View container** (for container-backed resources), and copy actions.
+Right-click any row for a context menu with all resource commands, jump links to **Console**, **Structured logs**, **Traces**, **Metrics**, **View container** (for container-backed resources), and **Copy resource name**.
 
 ## Dependency graph view
 
@@ -36,7 +36,7 @@ Switch the toolbar toggle to **Graph** to inspect how resources depend on one an
 
 - **Edges**: solid arrows represent `Reference` and `WaitFor` dependencies; dashed arrows represent `Parent` relationships; warning-colored dashed arrows mark reversed cycle edges.
 - **Focus highlighting**: hovering or selecting a node highlights its immediate edges and dims unrelated nodes.
-- **Navigation**: drag the canvas to pan, scroll or pinch to zoom (or use <kbd>+</kbd>/<kbd>=</kbd>, <kbd>-</kbd>, and <kbd>0</kbd> when focused), or use the zoom HUD and **Fit** button in the bottom-right corner. Clicking a node opens it in the inspector; clicking empty space closes the inspector.
+- **Navigation**: drag the canvas to pan, scroll or pinch to zoom (or use <kbd>+</kbd>/<kbd>=</kbd>, <kbd>-</kbd>, and <kbd>0</kbd> when focused), or use the zoom HUD (`-`, zoom percentage button to reset to `100%`, `+`, and **Fit**) in the bottom-right corner. Clicking a node opens it in the inspector; clicking empty space closes the inspector.
 
 ## Resource inspector
 

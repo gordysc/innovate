@@ -22,12 +22,12 @@ Discovery skips `bin`, `obj`, `node_modules`, and `.git`, and avoids symlink loo
 
 Each AppHost card provides lifecycle controls:
 
-- **Start** (or **Retry** after a failure): restores packages (`dotnet restore`), builds the project (`dotnet build --no-restore`), and launches it in the background (`aspire start --no-build`). Progress updates appear on the card and in the sidebar activity card.
+- **Start** (or **Retry** after a failure): restores packages (`dotnet restore`), builds the project (`dotnet build --no-restore`), and launches it in the background with `aspire start`. Progress updates appear on the card and in the sidebar activity card.
 - **Restart**: stops the running AppHost and starts it again.
 - **Stop**: stops the running AppHost via `aspire stop`.
 - **Select** / **View resources**: selects this AppHost as the active project for [Resources](/guides/resources), [Console](/guides/logs#console-output), [Structured logs](/guides/logs#structured-logs), [Traces](/guides/traces), and [Metrics](/guides/metrics).
 - **Dashboard**: opens the AppHost's web dashboard in your default browser (when running).
-- **Export telemetry…**: saves resources, console output, structured logs, traces, and metrics for a running AppHost to a `.zip` archive via `aspire export` (also available from the command palette). Innovate warns before saving because the archive includes logs and environment details that may contain secrets or connection strings.
+- **Export telemetry…**: saves resources, console output, structured logs, traces, and metrics for a running AppHost to a `.zip` archive via `aspire export` (also available from the command palette). Innovate shows a warning dialog first—because the archive includes logs and environment details that may contain secrets or connection strings—then **Choose file…** opens your native save dialog.
 - **Open folder**: opens the AppHost's directory in your system file manager.
 
 If restore, build, or launch fails, the card displays a danger callout with the extracted compiler, MSBuild, NuGet, or CLI error and a **Copy error** button.

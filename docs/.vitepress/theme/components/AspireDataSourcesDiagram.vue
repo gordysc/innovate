@@ -31,7 +31,7 @@
       <rect x="278" y="18" width="268" height="82" rx="8" fill="var(--inn-surface-0)" stroke="var(--inn-border)" stroke-width="1.4" />
       <text x="294" y="42" font-size="12.5" font-weight="600" fill="var(--vp-c-text-1)">1. Aspire CLI + dotnet</text>
       <text x="294" y="61" font-family="var(--vp-font-family-mono)" font-size="10.8" fill="var(--vp-c-text-2)">ps, describe, logs, start/stop</text>
-      <text x="294" y="78" font-family="var(--vp-font-family-mono)" font-size="10.8" fill="var(--vp-c-text-2)">resource, doctor, new, add</text>
+      <text x="294" y="78" font-family="var(--vp-font-family-mono)" font-size="10.8" fill="var(--vp-c-text-2)">resource, doctor, new, add, export</text>
 
       <!-- Right source 2: Dashboard API -->
       <rect x="278" y="114" width="268" height="82" rx="8" fill="var(--inn-surface-0)" stroke="var(--inn-border)" stroke-width="1.4" />

@@ -11,8 +11,8 @@ The `innovate` crate renders the entire desktop interface with [Rune](https://gi
 - `route` (one of the 13 `Route` variants), `sidebar` and `inspector` `PaneState`s, `now: Timestamp`
 - `docker: Docker` and `aspire: Aspire` domain caches
 - `consoles: HashMap<LogSource, Console>` (bounded 20,000-line `AnsiLog` buffers)
-- `ops: BTreeMap<OpId, RunningOp>`, `toasts: Vec<ToastItem>`, `confirm: Option<Confirm>`, `palette: Palette`
-- `pages: Pages` (the per-page `State` struct for each of the 13 pages)
+- `ops: BTreeMap<OpId, RunningOp>`, `toasts: Vec<ToastItem>`, `confirm: Option<Confirm>`, `export_host: Option<String>`, `palette: Palette`, `host_menu: bool`
+- `pages: Pages` (the per-page `State` struct for each of the 13 pages), `glide: Glide` (shared chart glide timing), and the latest normal window size saved on close/quit
 
 One rule keeps derived data and backend streams consistent: **every state-changing handler ends with `app.changed()`**. (`App::apply`, `App::navigate`, and `App::start` call it automatically.)
 

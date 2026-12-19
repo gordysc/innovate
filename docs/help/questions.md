@@ -30,8 +30,8 @@ No. `aspire start` launches each AppHost in its own detached background process.
 
 ## Are macOS and Windows supported?
 
-The code supports Linux, macOS, and Windows, including platform-specific Docker endpoints, configuration directories, and window chrome. Ready-made release packages are currently built for Linux (`x86_64` and `aarch64`); on macOS and Windows, [build from source](/start/install#build-from-source-macos-windows-and-linux).
+The code includes platform support for Linux, macOS, and Windows (sockets and named pipes, config directories, and window chrome), **but nobody has tested Innovate on macOS or Windows yet**. Ready-made release packages are Linux-only (`x86_64` and `aarch64`, glibc 2.35 or newer). See [Install](/start/install#build-from-source-linux-macos-and-windows) to build from source on macOS or Windows.
 
 ## Can I disable confirmation dialogs?
 
-Yes. Turn off **Confirm destructive actions** in [Settings](/guides/settings) to skip confirmation dialogs for single and bulk removals, container kills, Compose `Down`, network prune, and destructive Aspire resource commands. The **Prune…** dialogs on [Images](/guides/images) and [Volumes](/guides/volumes-and-networks) always open so you can choose which scope to prune before confirming.
+Yes. Turn off **Confirm destructive actions** in [Settings](/guides/settings#preferences) to skip standard confirmation prompts. The **Prune…** dialogs on [Images](/guides/images) and [Volumes](/guides/volumes-and-networks) always open so you can choose which scope to prune before deleting anything.

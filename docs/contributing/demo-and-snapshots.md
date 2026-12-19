@@ -12,7 +12,15 @@ Whenever you add a new page, dialog, or notable visual state, add a scene to `SC
 
 ## Taking snapshots
 
-Render any scene to a PNG file:
+Rune's headless flags (`--snap`, `--tree`, `--scene`, `--list-scenes`, `--help`) are built into debug builds, and can be enabled in release builds with `--features tooling`.
+
+List every registered scene name:
+
+```sh
+cargo run -p innovate -- --list-scenes
+```
+
+Render any scene to a PNG file (or use `make app/snap SCENE=containers THEME=light SIZE=860x520`):
 
 ```sh
 cargo run -p innovate -- \
@@ -24,10 +32,10 @@ cargo run -p innovate -- \
   --settle
 ```
 
-Inspect the rendered accessibility and layout tree as text without writing an image:
+Write the rendered element tree as JSON without saving an image:
 
 ```sh
-cargo run -p innovate -- --tree --scene containers
+cargo run -p innovate -- --tree tree.json --scene containers
 ```
 
 Before opening a pull request that changes anything visible, inspect snapshots of every changed page in **four combinations**:
@@ -44,10 +52,10 @@ Include a light and dark snapshot in your pull request description for visible U
 The script `docs/scripts/screenshots.sh` captures every scene used in this documentation site in both light and dark themes at `1280x800` with `--scale 2` and encodes them as WebP files in `docs/public/screenshots/`.
 
 ```sh
-# Using cargo run (default)
-./docs/scripts/screenshots.sh
+# Build the debug binary and retake every screenshot
+make docs/screenshots
 
-# Or point directly at an already-built binary
+# Or call the script directly with an already-built binary
 ./docs/scripts/screenshots.sh ./target/debug/innovate
 ```
 

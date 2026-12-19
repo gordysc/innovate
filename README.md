@@ -15,8 +15,10 @@
 
 Innovate puts the [Aspire](https://aspire.dev) dashboard and a full Docker manager side by side, so
 you can follow a failing request from its trace, to its logs, to the container it died in. It's a
-small native app for Linux, macOS and Windows, written in Rust and drawn on the GPU with
+small native app written in Rust and drawn on the GPU with
 [Rune](https://github.com/anomalyco/rune). There's no browser inside it, no account and no telemetry.
+Ready-made packages are built and tested on Linux; the code also targets macOS and Windows for
+building from source, though nobody has tested it on those two systems yet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/public/screenshots/overview-dark.webp">
@@ -31,7 +33,7 @@ small native app for Linux, macOS and Windows, written in Rust and drawn on the 
 
 **Aspire**
 
-- Find, start, stop and restart AppHosts, make new ones, and add integrations.
+- Find, start, stop and restart AppHosts, make new ones, add integrations, and export telemetry to a `.zip` archive.
 - See resources as a table or a graph, with health, URLs, environment and commands.
 - Read console logs, structured logs, traces and metrics, live.
 
@@ -40,7 +42,7 @@ small native app for Linux, macOS and Windows, written in Rust and drawn on the 
 - Run, stop, inspect and remove containers, with live CPU, memory, network and disk charts, logs,
   and a shell.
 - Pull, tag and prune images, and look inside their layers.
-- Manage volumes, networks and Compose projects.
+- Manage volumes, networks, Compose projects, disk usage, and the build cache.
 
 **Both at once**
 
@@ -50,24 +52,27 @@ small native app for Linux, macOS and Windows, written in Rust and drawn on the 
 
 ## Install
 
-Get the latest build from [Releases](https://github.com/gordysc/innovate/releases/latest).
+Get the latest Linux packages (`x86_64` and `arm64`, built on Ubuntu 22.04 for glibc 2.35 or newer)
+from [Releases](https://github.com/gordysc/innovate/releases/latest):
 
 | System | File | Notes |
 | --- | --- | --- |
 | Debian, Ubuntu | `.deb` | `sudo apt install ./innovate*.deb` |
-| Other Linux | `.AppImage` | Make it executable and run it. A `.tar.gz` is there too. |
+| Other Linux | `.AppImage` | `chmod +x innovate*.AppImage && ./innovate*.AppImage` |
+| Any Linux | `.tar.gz` | Extract the archive and run `innovate`. |
 
-There are no ready-made macOS or Windows packages yet. The app is written for both, so
-[build it](#build-it) there.
+There are no ready-made macOS or Windows packages yet, and nobody has tested Innovate on macOS or
+Windows. You can [build from source](#build-it) there.
 
-`SHA256SUMS` has the checksums, and `gh attestation verify <file> -R gordysc/innovate` proves a file
-was built here.
+Every release includes `SHA256SUMS` and GitHub build provenance attestations. See the
+[install guide](https://gordysc.github.io/innovate/start/install) for verification commands and full
+build instructions.
 
 ### What it needs
 
-- **Docker**: any engine with the Docker API, including Docker Desktop, OrbStack, Colima, Rancher
-  Desktop and Podman.
-- **Aspire**: the [.NET 11 SDK](https://dotnet.microsoft.com/download) and the
+- **Docker**: any engine with the Docker API, including Docker Engine, Docker Desktop, OrbStack,
+  Colima, Rancher Desktop and Podman. Compose actions also need the `docker` CLI on `PATH`.
+- **Aspire**: the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) or newer and the
   [Aspire CLI](https://aspire.dev/get-started/install-cli/). AppHosts must target .NET 11.
 
 Either one works without the other.
@@ -87,7 +92,7 @@ make app/run       # build it and run it, with nothing to install
 make app/install   # or add it to your app launcher, without an installer
 ```
 
-`make` on its own lists everything else. No `make`? `cargo run --release -p innovate` works anywhere.
+`make` on its own lists everything else. No `make`? `cargo run --release --locked -p innovate` works anywhere.
 
 You need [Rust](https://rustup.rs). On Linux you also need the `libxkbcommon` and `libwayland`
 development packages. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.

@@ -19,5 +19,5 @@ body:
   - type: textarea
     attributes:
       label: Log
-      description: Run `INNOVATE_LOG=debug innovate` in a terminal. Check it for anything private before pasting.
+      description: Run `INNOVATE_LOG=info,innovate=debug,innovate_docker=debug,innovate_aspire=debug innovate` in a terminal. Check it for anything private before pasting.
       render: text

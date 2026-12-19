@@ -17,18 +17,29 @@ The workflow checks that the tag matches `Cargo.toml` (`v<version>`), builds rel
 
 ## What gets built
 
-Tag pushes build Linux packages on `ubuntu-22.04` (for broad glibc compatibility across older distributions):
+Tag pushes build Linux packages on Ubuntu 22.04 so the binaries run on any distribution with **glibc 2.35 or newer**:
 
 | Target | Runner | Formats |
 | --- | --- | --- |
-| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `.deb`, `.AppImage`, `.tar.gz` |
-| `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | `.deb`, `.AppImage`, `.tar.gz` |
+| `x86_64-unknown-linux-gnu` (`x64`) | `ubuntu-22.04` | `.deb`, `.AppImage`, `.tar.gz` |
+| `aarch64-unknown-linux-gnu` (`arm64`) | `ubuntu-22.04-arm` | `.deb`, `.AppImage`, `.tar.gz` |
 
-Each package is bundled with `rune-cli` installed from the exact Rune commit pinned in `Cargo.toml`.
+Each package is bundled with `rune-cli` installed from the exact Rune commit pinned in `Cargo.toml`, using `[package.metadata.rune.bundle]` in `crates/innovate/Cargo.toml`.
 
-### Manual test builds and macOS / Windows
+### Manual builds for macOS and Windows
 
-You can also trigger the Release workflow manually via **workflow_dispatch** to build packages as workflow artifacts without publishing a GitHub Release. Setting the optional `macos_and_windows` input builds `macos-arm64` / `macos-x64` (`.dmg`, `.zip`, ad-hoc signed) and `windows-x64` (`.exe`, `.zip`) on demand.
+Tag pushes do not build macOS or Windows packages because macOS and Windows GitHub Actions runners cost significantly more than Linux runners, and nobody has tested Innovate on macOS or Windows yet.
+
+To opt in to macOS and Windows packages on demand, the repository owner can run the **Release** workflow manually via **Actions → Release → Run workflow**:
+
+- Leave **`macos_and_windows`** unchecked to build the Linux packages as workflow artifacts without publishing a GitHub Release.
+- Check **`macos_and_windows`** to build macOS and Windows packages **instead of Linux** (uploaded as workflow artifacts, not published as a release):
+
+| Target | Runner | Formats | Notes |
+| --- | --- | --- | --- |
+| `aarch64-apple-darwin` | `macos-latest` | `.dmg`, `.zip` (`app-zip`) | Ad-hoc signed (`APPLE_SIGN_IDENTITY=-`), minimum macOS 13.0 |
+| `x86_64-apple-darwin` | `macos-latest` | `.dmg`, `.zip` (`app-zip`) | Ad-hoc signed (`APPLE_SIGN_IDENTITY=-`), minimum macOS 13.0 |
+| `x86_64-pc-windows-msvc` | `windows-latest` | `.exe` (`win-setup`), `.zip` (`win-zip`) | Unsigned |
 
 ## Documentation site deployment
 

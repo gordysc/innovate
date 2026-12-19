@@ -26,7 +26,7 @@ Below the attention band, Overview shows:
 - **Selected AppHost**: state, Aspire SDK version, PID, quick controls (**Dashboard**, **Restart**, **Stop**, or **Start**), and a proportional resource health bar linking to [Resources](/guides/resources) and error counts in [Structured logs](/guides/logs#structured-logs).
 - **Docker compute**: aggregate CPU percentage and memory usage across all running containers over the last two minutes. CPU is drawn as a five-second average, so one-second noise doesn't hide its shape; the figure above the chart is the latest reading. Hover to read both charts at the same moment.
 - **Busiest containers**: top 5 running containers ranked by current CPU usage (then memory), with inline sparklines. Clicking a row opens that container's [Stats tab](/guides/containers#stats).
-- **Disk usage**: total and reclaimable space across images, containers, volumes, and build cache, with a button to re-measure disk usage (`DockerCommand::MeasureDisk`). Clicking Images, Containers, or Volumes opens that page. When the build cache has reclaimable space, a **Prune** button appears beside **Build cache**; it asks for confirmation first, prunes unused build cache entries, and measures disk usage again afterwards.
+- **Disk usage**: total and reclaimable space across images, containers, volumes, and build cache, with a **Measure disk** button before the first measurement and a refresh button afterwards. Clicking Images, Containers, or Volumes opens that page. When the build cache has reclaimable space, a **Prune** button appears beside **Build cache**; it asks for confirmation first, prunes unused build cache entries, and measures disk usage again afterwards.
 - **Recent activity**: the 8 most recent Docker engine events translated into plain English (such as container starts, health transitions, and image pulls). Click an event to open the object it refers to.
 
 ## Sidebar and AppHost picker
@@ -90,5 +90,6 @@ Number shortcuts map to the first nine pages in sidebar order:
 | Command palette | <kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>Esc</kbd> | Navigate results, run selected command, close palette |
 | Search and filter boxes | <kbd>Esc</kbd> | Clear the active search text |
 | Console search | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | Jump to next / previous match |
+| Trace waterfall | <kbd>Esc</kbd> | Close span inspector, or return to the traces list |
 | Resources graph (focused) | <kbd>+</kbd> or <kbd>=</kbd>, <kbd>-</kbd>, <kbd>0</kbd> | Zoom in, zoom out, fit graph to viewport |
 | Container terminal input | <kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>Enter</kbd> | Cycle command history, run command |

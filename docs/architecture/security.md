@@ -19,6 +19,7 @@ Multiple layers prevent tokens, API keys, passwords, and connection strings from
 - **Docker endpoint URLs**: `sanitize_endpoint` strips any `user:pass@` userinfo from `DOCKER_HOST` URLs before displaying or logging them.
 - **Container environment masking**: the [Containers Inspect tab](/guides/containers#inspect) masks every environment variable as `••••••••` in both the environment list and the raw JSON viewer until you explicitly reveal a key or click **Reveal all**.
 - **Registry credential helpers**: `innovate-docker/src/credentials.rs` rejects any helper name containing `/`, `\`, or `..` so a malformed `config.json` cannot invoke an arbitrary path, runs `docker-credential-<helper>` with a 5-second timeout and `kill_on_drop(true)`, and never logs returned secrets.
+- **Telemetry export warning**: exporting an AppHost's telemetry via `aspire export` writes logs and environment details into a `.zip` archive, so Innovate always displays a warning dialog (`ui/dialogs.rs`) before opening the save dialog.
 
 ## Safe external links
 
