@@ -13,6 +13,9 @@ issue first so we can agree on the shape.
 [AGENTS.md](AGENTS.md) explains how the code is laid out, how to see your work, and the rules it
 follows. It's short, and it's for people too.
 
+The user and architecture docs live in `docs/` (`npm ci && npm run build` inside `docs/`) and publish
+to [gordysc.github.io/innovate](https://gordysc.github.io/innovate/).
+
 ## Send a pull request
 
 - Run the checks at the end of AGENTS.md.

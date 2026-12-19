@@ -1,0 +1,53 @@
+# Demo mode and snapshots
+
+Every page in Innovate must look right with deterministic demo data. Rune's headless mode lets you render any registered scene to a PNG or inspect its layout tree as text from the command line.
+
+## Demo data and scenes
+
+- `crates/innovate/src/demo.rs` builds a complete simulated `App` (`demo::app(Backend::Null)`) containing Aspire AppHosts, resources, console output, structured logs, traces, metrics, Docker containers, Compose projects, images, volumes, networks, disk usage, and engine events.
+- `crates/innovate/src/launch.rs` exports `SCENES`: a list of `(name, setup_fn)` pairs for every state worth checking—empty states, loading states, inspectors, modals, errors, and populated views.
+
+Whenever you add a new page, dialog, or notable visual state, add a scene to `SCENES` in `launch.rs`.
+
+## Taking snapshots
+
+Render any scene to a PNG file:
+
+```sh
+cargo run -p innovate -- \
+  --snap out.png \
+  --scene containers \
+  --theme dark \
+  --size 1280x800 \
+  --scale 2 \
+  --settle
+```
+
+Inspect the rendered accessibility and layout tree as text without writing an image:
+
+```sh
+cargo run -p innovate -- --tree --scene containers
+```
+
+Before opening a pull request that changes anything visible, inspect snapshots of every changed page in **four combinations**:
+
+- Dark theme at `1280x800`
+- Light theme at `1280x800`
+- Dark theme at `860x520` (the app's minimum window size)
+- Light theme at `860x520`
+
+Include a light and dark snapshot in your pull request description for visible UI changes.
+
+## Regenerating documentation screenshots
+
+The script `docs/scripts/screenshots.sh` captures every scene used in this documentation site in both light and dark themes at `1280x800` with `--scale 2` and encodes them as WebP files in `docs/public/screenshots/`.
+
+```sh
+# Using cargo run (default)
+./docs/scripts/screenshots.sh
+
+# Or point directly at an already-built binary
+./docs/scripts/screenshots.sh ./target/debug/innovate
+```
+
+The script requires `cwebp`, ImageMagick (`magick`), or `ffmpeg`. Keep the total size of `docs/public/screenshots/` under roughly 6 MB, and inspect every updated image before committing.

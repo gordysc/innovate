@@ -4,3 +4,6 @@
 .DS_Store
 bin/
 obj/
+docs/node_modules
+docs/.vitepress/cache
+docs/.vitepress/dist
