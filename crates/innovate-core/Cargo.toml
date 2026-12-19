@@ -1,16 +1,28 @@
+# The shared types and the Command/Event contract. It does no IO, so it needs no async runtime.
 [package]
 name = "innovate-core"
+# `x.workspace = true` takes the value from `[workspace.package]` in the root Cargo.toml, so every
+# crate has the same version, edition, minimum Rust version, licence and repository.
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# Stops `cargo publish` from uploading this crate to crates.io by mistake.
 publish = false
 
+# Applies the `[workspace.lints]` rules from the root Cargo.toml to this crate.
 [lints]
 workspace = true
 
+# `[dependencies]` are compiled into the crate itself. The versions and features live in the root
+# Cargo.toml (`[workspace.dependencies]`); `.workspace = true` picks them up from there.
 [dependencies]
+# Timestamps and durations (`Timestamp`, `SignedDuration`) for logs, spans and resources. Its
+# `serde` feature, turned on in the root, lets them be written to and read from JSON.
 jiff.workspace = true
+# The `Serialize` and `Deserialize` derives on the types. The `derive` feature, turned on in the
+# root, provides them.
 serde.workspace = true
+# Raw JSON values (`serde_json::Value`) for resource properties, and JSON in the tests.
 serde_json.workspace = true
