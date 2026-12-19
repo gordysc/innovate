@@ -140,7 +140,8 @@ pub struct Aspire {
     /// The path of the AppHost every Aspire page shows.
     pub selected: Option<String>,
     pub resources: Vec<Resource>,
-    /// Structured logs, oldest first, with IDs that only grow.
+    /// Structured logs, oldest first, with IDs that only grow. Entries come and go only through
+    /// [`Event::Logs`] and [`Self::clear_logs`], which keep `error_ids` in step.
     pub logs: VecDeque<LogEntry>,
     /// Which of them are errors, so that asking doesn't mean going through them all.
     error_ids: VecDeque<u64>,
