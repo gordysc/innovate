@@ -1,6 +1,5 @@
 //! Scaffolding a new Aspire project and retargeting every generated project to .NET 11.
 
-use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,31 +49,30 @@ fn resolve_output_dir(folder: &Path, name: &str) -> PathBuf {
     if already_named { folder.to_path_buf() } else { folder.join(name) }
 }
 
-/// Walks `dir` and retargets any MSBuild project/props files, single-file `apphost.cs`, and
-/// `global.json` to `net11.0` / the active .NET 11+ SDK.
+/// Walks `dir` without following symlinks and retargets any MSBuild project/props files,
+/// single-file `apphost.cs`, and `global.json` to `net11.0` / the active .NET 11+ SDK.
 pub fn retarget_directory(dir: &Path, sdk_version: &str) -> io::Result<usize> {
-    let mut visited = HashSet::new();
     let mut changed = 0;
-    walk_retarget(dir, sdk_version, &mut visited, &mut changed)?;
+    walk_retarget(dir, sdk_version, &mut changed)?;
     Ok(changed)
 }
 
-fn walk_retarget(dir: &Path, sdk_version: &str, visited: &mut HashSet<PathBuf>, changed: &mut usize) -> io::Result<()> {
-    let canonical = fs::canonicalize(dir)?;
-    if !visited.insert(canonical) {
-        return Ok(());
-    }
+fn walk_retarget(dir: &Path, sdk_version: &str, changed: &mut usize) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        let Ok(meta) = fs::metadata(&path) else {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
+        // Never follow file or directory symlinks so retargeting cannot alter files outside the new project.
+        if meta.file_type().is_symlink() {
+            continue;
+        }
         if meta.is_dir() {
             if !SKIP_DIRS.iter().any(|s| name_str.eq_ignore_ascii_case(s)) {
-                walk_retarget(&path, sdk_version, visited, changed)?;
+                walk_retarget(&path, sdk_version, changed)?;
             }
             continue;
         }
@@ -301,5 +299,32 @@ mod tests {
         assert_eq!(count, 1);
         assert!(fs::read_to_string(&project).expect("read").contains("net11.0"));
         assert!(fs::read_to_string(&obj).expect("read").contains(&prev));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retarget_never_follows_file_or_directory_symlinks() {
+        let outside = tempfile::tempdir().expect("outside");
+        let project_root = tempfile::tempdir().expect("project");
+        let prev = format!("net{}.0", REQUIRED_DOTNET_MAJOR - 1);
+        let original = format!("<Project><PropertyGroup><TargetFramework>{prev}</TargetFramework></PropertyGroup></Project>");
+
+        let outside_proj = outside.path().join("External.csproj");
+        fs::write(&outside_proj, &original).expect("write outside proj");
+        let outside_global = outside.path().join("global.json");
+        let original_global = format!(r#"{{"sdk":{{"version":"{}.0.100"}}}}"#, REQUIRED_DOTNET_MAJOR - 1);
+        fs::write(&outside_global, &original_global).expect("write outside global");
+
+        let inside_proj = project_root.path().join("App.csproj");
+        fs::write(&inside_proj, &original).expect("write inside proj");
+
+        std::os::unix::fs::symlink(&outside_proj, project_root.path().join("Linked.csproj")).expect("file symlink");
+        std::os::unix::fs::symlink(outside.path(), project_root.path().join("LinkedDir")).expect("dir symlink");
+
+        let count = retarget_directory(project_root.path(), "11.0.101").expect("retarget");
+        assert_eq!(count, 1);
+        assert!(fs::read_to_string(&inside_proj).expect("read inside").contains("net11.0"));
+        assert_eq!(fs::read_to_string(&outside_proj).expect("read outside proj"), original);
+        assert_eq!(fs::read_to_string(&outside_global).expect("read outside global"), original_global);
     }
 }

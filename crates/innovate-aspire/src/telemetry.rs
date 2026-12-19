@@ -100,21 +100,15 @@ pub async fn watch_logs(path: String, dashboard: DashboardInfo, events: EventSin
                                 Some(Ok(bytes)) => {
                                     buf.extend_from_slice(&bytes);
                                     for line in drain_lines(&mut buf) {
-                                        if let Ok(entries) = parse_otlp_logs_line(&line, &mut fallback_id) {
-                                            for entry in entries {
-                                                if last_id.is_some_and(|prev| entry.id <= prev) {
-                                                    continue;
-                                                }
-                                                last_id = Some(entry.id);
-                                                if batch.is_empty() {
-                                                    flush.as_mut().reset(Instant::now() + BATCH_INTERVAL);
-                                                }
-                                                batch.push(entry);
-                                                if batch.len() >= BATCH_MAX_ITEMS {
-                                                    let entries = std::mem::take(&mut batch);
-                                                    let reset = std::mem::take(&mut reset_pending);
-                                                    events(Event::Logs { path: path.clone(), reset, entries });
-                                                }
+                                        for entry in accept_otlp_logs_line(&line, &mut fallback_id, &mut last_id) {
+                                            if batch.is_empty() {
+                                                flush.as_mut().reset(Instant::now() + BATCH_INTERVAL);
+                                            }
+                                            batch.push(entry);
+                                            if batch.len() >= BATCH_MAX_ITEMS {
+                                                let entries = std::mem::take(&mut batch);
+                                                let reset = std::mem::take(&mut reset_pending);
+                                                events(Event::Logs { path: path.clone(), reset, entries });
                                             }
                                         }
                                     }
@@ -126,14 +120,7 @@ pub async fn watch_logs(path: String, dashboard: DashboardInfo, events: EventSin
                                 None => {
                                     if !buf.is_empty() {
                                         let tail = String::from_utf8_lossy(&buf);
-                                        if let Ok(entries) = parse_otlp_logs_line(tail.trim(), &mut fallback_id) {
-                                            for entry in entries {
-                                                if last_id.is_none_or(|prev| entry.id > prev) {
-                                                    last_id = Some(entry.id);
-                                                    batch.push(entry);
-                                                }
-                                            }
-                                        }
+                                        batch.extend(accept_otlp_logs_line(tail.trim(), &mut fallback_id, &mut last_id));
                                         buf.clear();
                                     }
                                     break;
@@ -675,12 +662,14 @@ fn decode_attrs(raw: Vec<OtlpKeyValue>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Parses one OTLP JSON log export line (bare or wrapped in `{"data": ...}`) into [`LogEntry`]s.
+/// Parses one OTLP JSON log export line (bare or wrapped in `{"data": ...}`) into [`LogEntry`]s,
+/// sorted by `aspire.log_id` so interleaved resources never drop records at a reconnect cutoff.
 pub fn parse_otlp_logs_line(json: &str, fallback_id: &mut u64) -> Result<Vec<LogEntry>, serde_json::Error> {
     let data = match serde_json::from_str::<OtlpLogsEnvelope>(json.trim())? {
         OtlpLogsEnvelope::Wrapped { data } | OtlpLogsEnvelope::Direct(data) => data,
     };
-    let mut out = Vec::new();
+    let mut staged: Vec<(Option<u64>, LogEntry)> = Vec::new();
+    let mut max_explicit: Option<u64> = None;
     for rl in data.resource_logs {
         let (resource, instance) = resource_identity(&rl.resource.attributes);
         for sl in rl.scope_logs {
@@ -701,17 +690,9 @@ pub fn parse_otlp_logs_line(json: &str, fallback_id: &mut u64) -> Result<Vec<Log
                     }
                     attributes.push((kv.key, val));
                 }
-                let id = match log_id {
-                    Some(id) => {
-                        *fallback_id = (*fallback_id).max(id.saturating_add(1));
-                        id
-                    }
-                    None => {
-                        let id = *fallback_id;
-                        *fallback_id = fallback_id.saturating_add(1);
-                        id
-                    }
-                };
+                if let Some(id) = log_id {
+                    max_explicit = Some(max_explicit.map_or(id, |cur| cur.max(id)));
+                }
                 let at = rec
                     .time_unix_nano
                     .as_ref()
@@ -720,23 +701,57 @@ pub fn parse_otlp_logs_line(json: &str, fallback_id: &mut u64) -> Result<Vec<Log
                     .unwrap_or(Timestamp::UNIX_EPOCH);
                 let severity = parse_severity(rec.severity_number.as_ref(), rec.severity_text.as_deref());
                 let message = rec.body.as_ref().map_or_else(String::new, OtlpAnyValue::to_display_string);
-                out.push(LogEntry {
-                    id,
-                    at,
-                    severity,
-                    resource: resource.clone(),
-                    instance: instance.clone(),
-                    message,
-                    source: source.clone(),
-                    event_name: rec.event_name.filter(|s| !s.is_empty()),
-                    attributes,
-                    trace_id: rec.trace_id.filter(|s| !s.is_empty()),
-                    span_id: rec.span_id.filter(|s| !s.is_empty()),
-                });
+                staged.push((
+                    log_id,
+                    LogEntry {
+                        id: log_id.unwrap_or(0),
+                        at,
+                        severity,
+                        resource: resource.clone(),
+                        instance: instance.clone(),
+                        message,
+                        source: source.clone(),
+                        event_name: rec.event_name.filter(|s| !s.is_empty()),
+                        attributes,
+                        trace_id: rec.trace_id.filter(|s| !s.is_empty()),
+                        span_id: rec.span_id.filter(|s| !s.is_empty()),
+                    },
+                ));
             }
         }
     }
+    if let Some(max_id) = max_explicit {
+        *fallback_id = (*fallback_id).max(max_id.saturating_add(1));
+    }
+    let mut out = Vec::with_capacity(staged.len());
+    for (explicit_id, mut entry) in staged {
+        if explicit_id.is_none() {
+            entry.id = *fallback_id;
+            *fallback_id = fallback_id.saturating_add(1);
+        }
+        out.push(entry);
+    }
+    out.sort_by_key(|e| e.id);
     Ok(out)
+}
+
+/// Parses one payload, sorts by `aspire.log_id`, and returns only records newer than `last_id`.
+fn accept_otlp_logs_line(line: &str, fallback_id: &mut u64, last_id: &mut Option<u64>) -> Vec<LogEntry> {
+    if line.is_empty() {
+        return Vec::new();
+    }
+    let Ok(entries) = parse_otlp_logs_line(line, fallback_id) else {
+        return Vec::new();
+    };
+    let mut accepted = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if last_id.is_some_and(|prev| entry.id <= prev) {
+            continue;
+        }
+        *last_id = Some(entry.id);
+        accepted.push(entry);
+    }
+    accepted
 }
 
 /// Parses one OTLP JSON spans export line (bare or wrapped in `{"data": ...}`) into [`Span`]s.
@@ -976,6 +991,59 @@ mod tests {
                 break;
             }
             assert!(Instant::now() < deadline, "timed out waiting for TelemetryUnavailable");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        task.abort();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn interleaved_resources_in_stream_and_final_line_keep_every_log_id() {
+        let line_one = r#"{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"api"}}]},"scopeLogs":[{"scope":{"name":"A"},"logRecords":[{"body":{"stringValue":"one"},"attributes":[{"key":"aspire.log_id","value":{"stringValue":"1"}}]},{"body":{"stringValue":"three"},"attributes":[{"key":"aspire.log_id","value":{"stringValue":"3"}}]}]}]},{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"web"}}]},"scopeLogs":[{"scope":{"name":"B"},"logRecords":[{"body":{"stringValue":"two"},"attributes":[{"key":"aspire.log_id","value":{"stringValue":"2"}}]}]}]}]}"#;
+        // Final payload has NO trailing newline so it exercises the EOF buffered tail path.
+        let line_two = r#"{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"api"}}]},"scopeLogs":[{"scope":{"name":"A"},"logRecords":[{"body":{"stringValue":"four"},"attributes":[{"key":"aspire.log_id","value":{"stringValue":"4"}}]},{"body":{"stringValue":"six"},"attributes":[{"key":"aspire.log_id","value":{"stringValue":"6"}}]}]}]},{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"web"}}]},"scopeLogs":[{"scope":{"name":"B"},"logRecords":[{"body":{"stringValue":"five"},"attributes":[{"key":"aspire.log_id","value":{"stringValue":"5"}}]}]}]}]}"#;
+        let body = format!("{line_one}\n{line_two}");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        let collected: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+        let ids_ref = collected.clone();
+        let sink: EventSink = Arc::new(move |ev| {
+            if let Event::Logs { entries, .. } = ev {
+                ids_ref.lock().expect("lock").extend(entries.into_iter().map(|e| e.id));
+            }
+        });
+        let dash = DashboardInfo {
+            base_url: format!("http://127.0.0.1:{}", addr.port()),
+            api_key: None,
+            app_name: Some("Shop".into()),
+            started_at: None,
+            resource_name: "aspire-dashboard-1".into(),
+        };
+
+        let task = tokio::spawn(watch_logs("/shop".into(), dash, sink, false));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let got = collected.lock().expect("lock").clone();
+            if got.len() >= 6 {
+                assert_eq!(got, vec![1, 2, 3, 4, 5, 6]);
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for 6 log IDs, got {got:?}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         task.abort();

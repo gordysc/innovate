@@ -1,6 +1,6 @@
 //! Console log streaming (`aspire logs --format Json --follow -t`) with reconnect deduplication.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use crate::tools::ToolEnv;
 
 const BATCH_INTERVAL: Duration = Duration::from_millis(50);
 const BATCH_MAX_LINES: usize = 200;
-const MAX_DEDUP_KEYS: usize = 100_000;
+const MAX_REPLAY_WINDOW: usize = 20_000;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -74,32 +74,53 @@ impl From<&LogLine> for LineKey {
 }
 
 /// Suppresses replayed console lines across reconnects within the same run while preserving
-/// genuinely repeated identical lines.
-#[derive(Default)]
+/// genuinely repeated identical lines and keeping memory bounded by one shared replay window.
 pub struct ConsoleDeduper {
+    capacity: usize,
+    window: VecDeque<LineKey>,
     emitted: HashMap<LineKey, usize>,
-    seen_this_conn: HashMap<LineKey, usize>,
+    /// Remaining occurrences from earlier connections to skip during the current connection's replay.
+    replay_budget: HashMap<LineKey, usize>,
+}
+
+impl Default for ConsoleDeduper {
+    fn default() -> Self {
+        Self::with_capacity(MAX_REPLAY_WINDOW)
+    }
 }
 
 impl ConsoleDeduper {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self { capacity: capacity.max(1), window: VecDeque::new(), emitted: HashMap::new(), replay_budget: HashMap::new() }
+    }
+
     /// Call whenever a fresh `aspire logs --follow` connection begins within the same AppHost run.
     pub fn on_reconnect(&mut self) {
-        self.seen_this_conn.clear();
+        self.replay_budget = self.emitted.clone();
     }
 
     /// Returns `true` if `line` is new and should be emitted to the UI.
     pub fn accept(&mut self, line: &LogLine) -> bool {
         let key = LineKey::from(line);
-        let seen = self.seen_this_conn.entry(key.clone()).or_insert(0);
-        *seen += 1;
-        let emitted = self.emitted.get(&key).copied().unwrap_or(0);
-        if *seen <= emitted {
+        if let Some(remaining) = self.replay_budget.get_mut(&key) {
+            *remaining -= 1;
+            if *remaining == 0 {
+                self.replay_budget.remove(&key);
+            }
             return false;
         }
-        if self.emitted.len() >= MAX_DEDUP_KEYS {
-            self.emitted.clear();
+        *self.emitted.entry(key.clone()).or_insert(0) += 1;
+        self.window.push_back(key);
+        while self.window.len() > self.capacity {
+            if let Some(evicted) = self.window.pop_front()
+                && let Some(count) = self.emitted.get_mut(&evicted)
+            {
+                *count -= 1;
+                if *count == 0 {
+                    self.emitted.remove(&evicted);
+                }
+            }
         }
-        self.emitted.insert(key, *seen);
         true
     }
 }
@@ -211,5 +232,28 @@ mod tests {
         assert!(!dedup.accept(&mk("ping")));
         assert!(dedup.accept(&mk("done")));
         assert!(dedup.accept(&mk("ping")));
+    }
+
+    #[test]
+    fn deduper_bounds_memory_with_shared_replay_window() {
+        let mk = |n: usize| LogLine { at: None, resource: Some("api".into()), text: format!("line-{n}"), stderr: false };
+        let mut dedup = ConsoleDeduper::with_capacity(4);
+        for i in 0..20 {
+            assert!(dedup.accept(&mk(i)));
+            assert!(dedup.window.len() <= 4);
+            assert!(dedup.emitted.len() <= 4);
+            assert!(dedup.replay_budget.is_empty());
+        }
+
+        // Reconnect replays the last 4 lines (still deduplicated) and never grows beyond the window.
+        dedup.on_reconnect();
+        assert!(dedup.replay_budget.len() <= 4);
+        for i in 16..20 {
+            assert!(!dedup.accept(&mk(i)));
+        }
+        assert!(dedup.replay_budget.is_empty());
+        assert!(dedup.accept(&mk(20)));
+        assert_eq!(dedup.window.len(), 4);
+        assert_eq!(dedup.emitted.len(), 4);
     }
 }

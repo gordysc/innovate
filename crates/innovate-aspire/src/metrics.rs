@@ -23,6 +23,18 @@ pub const KNOWN_SCHEMA_VERSIONS: &[i64] = &[18];
 pub const DOTNET_UNIX_EPOCH_TICKS: i64 = 621_355_968_000_000_000;
 const TICKS_PER_SECOND: i64 = 10_000_000;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Maximum skew between `aspire-dashboard`'s start time and `run.json`'s `StartedAtUtc` for a run
+/// to be treated as the confirmed current run.
+const CURRENT_RUN_TOLERANCE_NANOS: u128 = 60 * 1_000_000_000;
+
+/// Result of matching a dashboard run folder under `~/.aspire/dashboard/runs`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunMatch {
+    /// Active run whose start time matches the current dashboard; safe to cache until restart.
+    Confirmed(PathBuf),
+    /// Active run matched without a confirmed start time; keep re-checking on subsequent polls.
+    Provisional(PathBuf),
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -56,11 +68,12 @@ pub fn default_runs_dir() -> Option<PathBuf> {
     home_dir().map(|h| h.join(".aspire").join("dashboard").join("runs"))
 }
 
-/// Finds the best-matching `dashboard.db` under `runs_dir` for the given application name(s) and
-/// dashboard start time.
-pub fn find_run_db(runs_dir: &Path, app_names: &[&str], started_at: Option<Timestamp>) -> Option<PathBuf> {
+/// Finds the current run's `dashboard.db` under `runs_dir` for the given application name(s) and
+/// dashboard start time. Never settles on an ended or older run when `started_at` is known.
+pub fn find_run_db(runs_dir: &Path, app_names: &[&str], started_at: Option<Timestamp>) -> Option<RunMatch> {
     let entries = fs::read_dir(runs_dir).ok()?;
-    let mut best: Option<(bool, i128, String, PathBuf)> = None;
+    let mut best_confirmed: Option<(u128, String, PathBuf)> = None;
+    let mut best_provisional: Option<(i128, String, PathBuf)> = None;
 
     for entry in entries.flatten() {
         let dir = entry.path();
@@ -84,38 +97,49 @@ pub fn find_run_db(runs_dir: &Path, app_names: &[&str], started_at: Option<Times
         }
 
         let is_active = meta.ended_at_utc.as_deref().is_none_or(|s| s.trim().is_empty());
+        if !is_active {
+            continue;
+        }
         let run_started = meta.started_at_utc.as_deref().and_then(|s| s.trim().parse::<Timestamp>().ok());
 
-        // Lower distance is better when matching against a known dashboard start time; otherwise
-        // newer runs win (negative timestamp so smaller sorts first).
-        let rank_time: i128 = match (started_at, run_started) {
-            (Some(target), Some(actual)) => target.as_nanosecond().abs_diff(actual.as_nanosecond()) as i128,
-            (None, Some(actual)) => -actual.as_nanosecond(),
-            _ => i128::MAX,
-        };
-
-        let candidate = (is_active, rank_time, meta.run_id, db_path);
-        let is_better = match &best {
-            None => true,
-            Some((best_active, best_rank, best_id, _)) => {
-                // Active runs beat ended runs; then smaller rank_time; then newer run_id.
-                match candidate.0.cmp(best_active) {
-                    std::cmp::Ordering::Greater => true,
-                    std::cmp::Ordering::Less => false,
-                    std::cmp::Ordering::Equal => match candidate.1.cmp(best_rank) {
-                        std::cmp::Ordering::Less => true,
-                        std::cmp::Ordering::Greater => false,
-                        std::cmp::Ordering::Equal => candidate.2 > *best_id,
-                    },
+        match (started_at, run_started) {
+            (Some(target), Some(actual)) => {
+                let dist = target.as_nanosecond().abs_diff(actual.as_nanosecond());
+                if dist > CURRENT_RUN_TOLERANCE_NANOS {
+                    // Older (or unrelated) run with the same application name; keep waiting for the current run.
+                    continue;
+                }
+                let is_better = best_confirmed
+                    .as_ref()
+                    .is_none_or(|(best_dist, best_id, _)| dist < *best_dist || (dist == *best_dist && meta.run_id > *best_id));
+                if is_better {
+                    best_confirmed = Some((dist, meta.run_id, db_path));
                 }
             }
-        };
-        if is_better {
-            best = Some(candidate);
+            (Some(_), None) | (None, None) => {
+                let is_better =
+                    best_provisional.as_ref().is_none_or(|(best_ts, best_id, _)| *best_ts == i128::MIN && meta.run_id > *best_id);
+                if is_better {
+                    best_provisional = Some((i128::MIN, meta.run_id, db_path));
+                }
+            }
+            (None, Some(actual)) => {
+                let ts = actual.as_nanosecond();
+                let is_better = best_provisional
+                    .as_ref()
+                    .is_none_or(|(best_ts, best_id, _)| ts > *best_ts || (ts == *best_ts && meta.run_id > *best_id));
+                if is_better {
+                    best_provisional = Some((ts, meta.run_id, db_path));
+                }
+            }
         }
     }
 
-    best.map(|(_, _, _, path)| path)
+    if let Some((_, _, path)) = best_confirmed {
+        Some(RunMatch::Confirmed(path))
+    } else {
+        best_provisional.map(|(_, _, path)| RunMatch::Provisional(path))
+    }
 }
 
 fn open_readonly(db_path: &Path) -> Result<Connection, rusqlite::Error> {
@@ -324,7 +348,8 @@ pub async fn watch_metrics(
     let host_name = AppHost { path: path.clone(), ..AppHost::default() }.name().to_owned();
     let mut last_instruments: Option<Vec<Instrument>> = None;
     let mut last_error: Option<String> = None;
-    let mut last_db_path: Option<PathBuf> = None;
+    let mut confirmed_db: Option<PathBuf> = None;
+    let mut active_db: Option<PathBuf> = None;
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -336,7 +361,8 @@ pub async fn watch_metrics(
                     return;
                 }
                 // Force re-discovery of the SQLite file when the dashboard restarts.
-                last_db_path = None;
+                confirmed_db = None;
+                active_db = None;
                 last_instruments = None;
             }
             res = metric_rx.changed() => {
@@ -351,12 +377,13 @@ pub async fn watch_metrics(
 
         let runs_dir_clone = runs_dir.clone();
         let host_name_clone = host_name.clone();
-        let db_path = match &last_db_path {
+        let db_path = match &confirmed_db {
             Some(p) if p.is_file() => Some(p.clone()),
             _ => {
+                confirmed_db = None;
                 let app_name = dashboard.as_ref().and_then(|d| d.app_name.clone());
                 let started_at = dashboard.as_ref().and_then(|d| d.started_at);
-                tokio::task::spawn_blocking(move || {
+                let found = tokio::task::spawn_blocking(move || {
                     let mut names: Vec<&str> = Vec::new();
                     if let Some(name) = app_name.as_deref() {
                         names.push(name);
@@ -366,14 +393,27 @@ pub async fn watch_metrics(
                 })
                 .await
                 .ok()
-                .flatten()
+                .flatten();
+
+                match found {
+                    Some(RunMatch::Confirmed(p)) => {
+                        confirmed_db = Some(p.clone());
+                        Some(p)
+                    }
+                    Some(RunMatch::Provisional(p)) => Some(p),
+                    None => None,
+                }
             }
         };
 
         let Some(db_path) = db_path else {
             continue;
         };
-        last_db_path = Some(db_path.clone());
+        if active_db.as_ref() != Some(&db_path) {
+            active_db = Some(db_path.clone());
+            last_instruments = None;
+            last_error = None;
+        }
 
         let db_for_read = db_path.clone();
         let watched_clone = watched.clone();
@@ -614,7 +654,106 @@ mod tests {
 
         let target = "2026-12-19T16:49:33Z".parse::<Timestamp>().expect("ts");
         let matched = find_run_db(runs.path(), &["Shop"], Some(target)).expect("found");
-        assert!(matched.starts_with(runs.path().join("run2")), "{matched:?}");
+        let RunMatch::Confirmed(matched_path) = matched else {
+            panic!("expected Confirmed match, got {matched:?}");
+        };
+        assert!(matched_path.starts_with(runs.path().join("run2")), "{matched_path:?}");
+
+        // When only an older run exists for the current dashboard start time, do not settle on it.
+        let later = "2026-12-19T18:00:00Z".parse::<Timestamp>().expect("ts");
+        assert_eq!(find_run_db(runs.path(), &["Shop"], Some(later)), None);
+    }
+
+    #[tokio::test]
+    async fn watch_metrics_keeps_looking_until_current_run_db_appears() {
+        use std::sync::{Arc, Mutex};
+
+        let runs = tempfile::tempdir().expect("tempdir");
+
+        // Pre-existing older active run with the same application name (different instrument).
+        let old_dir = runs.path().join("20261219T140000Z");
+        fs::create_dir_all(&old_dir).expect("mkdir");
+        fs::write(
+            old_dir.join("run.json"),
+            r#"{"SchemaVersion":18,"RunId":"20261219T140000Z","StartedAtUtc":"2026-12-19T14:00:00Z","EndedAtUtc":null,"ApplicationName":"Shop","DatabaseFileName":"dashboard.db"}"#,
+        )
+        .expect("old run.json");
+        let old_conn = create_test_db(&old_dir.join("dashboard.db"), 18);
+        old_conn.execute("INSERT INTO telemetry_resources (resource_name, instance_id) VALUES ('api', 'old')", []).expect("res");
+        old_conn.execute("INSERT INTO telemetry_scopes (scope_name, scope_version) VALUES ('App', '')", []).expect("scope");
+        old_conn
+            .execute(
+                "INSERT INTO telemetry_metric_instruments (resource_id, scope_id, instrument_name, description, unit, instrument_type, aggregation_temporality, is_monotonic)
+                 VALUES (1, 1, 'old.metric', 'Old', '1', 1, 2, 0)",
+                [],
+            )
+            .expect("old inst");
+        drop(old_conn);
+
+        let collected: Arc<Mutex<Vec<Event>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_ref = collected.clone();
+        let sink: EventSink = Arc::new(move |ev| {
+            sink_ref.lock().expect("lock").push(ev);
+        });
+
+        let current_start = "2026-12-19T16:49:33Z".parse::<Timestamp>().expect("ts");
+        let (_dash_tx, dash_rx) = watch::channel(Some(DashboardInfo {
+            base_url: "https://localhost:17143".into(),
+            api_key: None,
+            app_name: Some("Shop".into()),
+            started_at: Some(current_start),
+            resource_name: "aspire-dashboard-new".into(),
+        }));
+        let (_metric_tx, metric_rx) = watch::channel(None);
+
+        let task = tokio::spawn(watch_metrics(
+            "/src/Shop/Shop.AppHost/Shop.AppHost.csproj".into(),
+            dash_rx,
+            metric_rx,
+            sink,
+            Some(runs.path().to_path_buf()),
+        ));
+
+        // Give the initial poll a moment; it must NOT settle on `old.metric`.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !collected.lock().expect("lock").iter().any(|e| matches!(e, Event::Instruments { .. })),
+            "must not emit instruments from an older run"
+        );
+
+        // Now create the current run's database on disk; the next poll must pick it up.
+        let new_dir = runs.path().join("20261219T164932Z");
+        fs::create_dir_all(&new_dir).expect("mkdir");
+        fs::write(
+            new_dir.join("run.json"),
+            r#"{"SchemaVersion":18,"RunId":"20261219T164932Z","StartedAtUtc":"2026-12-19T16:49:32Z","EndedAtUtc":null,"ApplicationName":"Shop","DatabaseFileName":"dashboard.db"}"#,
+        )
+        .expect("new run.json");
+        let new_conn = create_test_db(&new_dir.join("dashboard.db"), 18);
+        new_conn.execute("INSERT INTO telemetry_resources (resource_name, instance_id) VALUES ('api', 'new')", []).expect("res");
+        new_conn.execute("INSERT INTO telemetry_scopes (scope_name, scope_version) VALUES ('App', '')", []).expect("scope");
+        new_conn
+            .execute(
+                "INSERT INTO telemetry_metric_instruments (resource_id, scope_id, instrument_name, description, unit, instrument_type, aggregation_temporality, is_monotonic)
+                 VALUES (1, 1, 'current.metric', 'Current', '1', 1, 2, 0)",
+                [],
+            )
+            .expect("new inst");
+        drop(new_conn);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            let found = collected.lock().expect("lock").iter().any(|e| {
+                matches!(e, Event::Instruments { instruments, .. } if instruments.len() == 1 && instruments[0].id.name == "current.metric")
+            });
+            if found {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for current run's instruments");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        task.abort();
     }
 
     #[tokio::test]

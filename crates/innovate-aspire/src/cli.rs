@@ -31,21 +31,10 @@ pub struct CommandOutput {
 }
 
 impl ToolEnv {
-    /// Builds an `aspire` command that always passes `--nologo --non-interactive` and dies with
-    /// the app when dropped.
+    /// Builds an `aspire` command that always passes `--nologo --non-interactive` and kills the
+    /// CLI child on drop. Detached AppHosts launched by `aspire start` live in their own process
+    /// group and continue running after shutdown.
     pub fn aspire_command<I, S>(&self, args: I) -> Command
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<std::ffi::OsStr>,
-    {
-        let mut cmd = self.aspire_detached_command(args);
-        cmd.kill_on_drop(true);
-        cmd
-    }
-
-    /// Builds an `aspire` command without `kill_on_drop`, for launching background AppHosts that
-    /// are meant to outlive Innovate.
-    pub fn aspire_detached_command<I, S>(&self, args: I) -> Command
     where
         I: IntoIterator<Item = S>,
         S: AsRef<std::ffi::OsStr>,
@@ -55,6 +44,7 @@ impl ToolEnv {
         cmd.arg("--nologo");
         cmd.arg("--non-interactive");
         self.configure_command(&mut cmd);
+        cmd.kill_on_drop(true);
         cmd
     }
 
@@ -161,23 +151,22 @@ pub fn strip_ansi(input: &str) -> String {
 /// reach logs or error messages.
 pub fn redact_secrets(input: &str) -> String {
     let mut result = redact_query_tokens(input);
-    for marker in [
-        "x-api-key=",
-        "x-api-key:",
-        "x-otlp-api-key=",
-        "x-otlp-api-key:",
-        "password=",
-        "pwd=",
-        "apikey=",
-        "api_key=",
-        "primaryapikey=",
-        "browsertoken=",
-        "sharedaccesskey=",
-        "accountkey=",
-        "access_token=",
-        "token=",
+    for key in [
+        "x-api-key",
+        "x-otlp-api-key",
+        "password",
+        "pwd",
+        "apikey",
+        "api_key",
+        "primaryapikey",
+        "browsertoken",
+        "sharedaccesskey",
+        "accountkey",
+        "access_token",
+        "token",
+        "secret",
     ] {
-        result = redact_after_marker(&result, marker);
+        result = redact_after_key(&result, key);
     }
     result
 }
@@ -208,29 +197,82 @@ fn redact_query_tokens(input: &str) -> String {
     out
 }
 
-fn redact_after_marker(input: &str, marker: &str) -> String {
+fn redact_after_key(input: &str, key: &str) -> String {
     let lower = input.to_ascii_lowercase();
+    let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
-    while let Some(rel) = lower[cursor..].find(marker) {
-        let start = cursor + rel;
-        let value_start = start + marker.len();
-        out.push_str(&input[cursor..value_start]);
-        let mut i = value_start;
-        let bytes = input.as_bytes();
-        while i < bytes.len() && bytes[i] == b' ' {
-            out.push(' ');
+
+    while let Some(rel) = lower[cursor..].find(key) {
+        let after_key = cursor + rel + key.len();
+        let mut i = after_key;
+        // Allow JSON/quoted key forms such as `"password": "x"` or `'token': 'x'`.
+        if matches!(bytes.get(i), Some(b'"' | b'\'')) {
             i += 1;
         }
-        let val_begin = i;
-        while i < bytes.len() && !matches!(bytes[i], b';' | b',' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b')' | b'}' | b']') {
+        while matches!(bytes.get(i), Some(b' ' | b'\t')) {
             i += 1;
         }
-        if i > val_begin {
-            out.push_str("[redacted]");
+        if !matches!(bytes.get(i), Some(b'=' | b':')) {
+            out.push_str(&input[cursor..after_key]);
+            cursor = after_key;
+            continue;
         }
-        cursor = i;
+        // Advance past `=` or `:` and any spaces before the value.
+        i += 1;
+        while matches!(bytes.get(i), Some(b' ' | b'\t')) {
+            i += 1;
+        }
+        out.push_str(&input[cursor..i]);
+
+        match bytes.get(i).copied() {
+            Some(quote @ (b'"' | b'\'')) => {
+                out.push(quote as char);
+                let val_begin = i + 1;
+                let mut escaped = false;
+                let mut closed_at = None;
+                for (offset, ch) in input[val_begin..].char_indices() {
+                    if escaped {
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == quote as char {
+                        closed_at = Some(val_begin + offset);
+                        break;
+                    }
+                }
+                if let Some(close_pos) = closed_at {
+                    if close_pos > val_begin {
+                        out.push_str("[redacted]");
+                    }
+                    out.push(quote as char);
+                    cursor = close_pos + 1;
+                } else {
+                    // Truncated quoted value: redact through end of line.
+                    let eol = input[val_begin..].find(['\r', '\n']).map_or(input.len(), |off| val_begin + off);
+                    if eol > val_begin {
+                        out.push_str("[redacted]");
+                    }
+                    cursor = eol;
+                }
+            }
+            Some(_) => {
+                let val_begin = i;
+                let end = input[val_begin..]
+                    .char_indices()
+                    .find(|&(_, ch)| matches!(ch, ';' | ',' | ' ' | '\t' | '\r' | '\n' | '"' | '\'' | ')' | '}' | ']'))
+                    .map_or(input.len(), |(off, _)| val_begin + off);
+                if end > val_begin {
+                    out.push_str("[redacted]");
+                }
+                cursor = end;
+            }
+            None => {
+                cursor = i;
+            }
+        }
     }
+
     out.push_str(&input[cursor..]);
     out
 }
@@ -331,6 +373,21 @@ mod tests {
         assert!(!clean.contains("hunter2"), "{clean}");
         assert!(clean.contains("foo=1"), "{clean}");
         assert!(clean.contains("Host=db"), "{clean}");
+    }
+
+    #[test]
+    fn redacts_single_and_double_quoted_and_json_values_with_escaped_quotes() {
+        let raw = r#"password="hunter\"2" pwd='it\'s secret' {"password": "json\"pass", "apiKey": "key←123", "host": "db"} {'token': 'tok\'val'}"#;
+        let clean = redact_secrets(raw);
+        for leaked in ["hunter", "it\\'s", "json", "key←123", "tok\\'val"] {
+            assert!(!clean.contains(leaked), "leaked {leaked} in: {clean}");
+        }
+        assert!(clean.contains(r#"password="[redacted]""#), "{clean}");
+        assert!(clean.contains("pwd='[redacted]'"), "{clean}");
+        assert!(clean.contains(r#""password": "[redacted]""#), "{clean}");
+        assert!(clean.contains(r#""apiKey": "[redacted]""#), "{clean}");
+        assert!(clean.contains(r#""host": "db""#), "{clean}");
+        assert!(clean.contains("'token': '[redacted]'"), "{clean}");
     }
 
     #[test]

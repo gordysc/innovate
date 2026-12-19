@@ -391,8 +391,9 @@ pub async fn start_app_host(tools: &ToolEnv, path: &str, op: OpId, events: &Even
     }
 
     events(Event::OpProgress { op, fraction: Some(0.75), message: "Starting AppHost".into() });
-    // Do not set kill_on_drop: the detached AppHost is meant to outlive Innovate.
-    let start = run_output(tools.aspire_detached_command(["start", "--apphost", path, "--no-build", "--format", "Json"]), "aspire start")
+    // `aspire start` detaches the AppHost into its own background process, so killing the CLI
+    // process on cancellation aborts an in-flight launch without stopping already-started hosts.
+    let start = run_output(tools.aspire_command(["start", "--apphost", path, "--no-build", "--format", "Json"]), "aspire start")
         .await
         .map_err(|e| redact_secrets(&e.to_string()))?;
     if !start.success {
