@@ -36,7 +36,7 @@ Or from a source checkout:
 cargo run -p innovate -- --demo
 ```
 
-Demo mode loads a simulated machine with a running `Shop` AppHost, a stopped `Billing` AppHost, a failed `lab` AppHost, healthy and unhealthy resources, structured logs, distributed traces, metrics, Compose services, containers, images, volumes, and networks. Nothing in demo mode touches your real Docker daemon, real files, or saved `settings.json`.
+Demo mode loads a simulated machine with a running `Shop` AppHost, a stopped `Billing` AppHost, a failed `lab` AppHost, healthy and unhealthy resources, structured logs, distributed traces, metrics, Compose services, containers, images, volumes, and networks. Starting, stopping, creating and removing things works on that simulated machine, and charts keep moving. Nothing in demo mode touches your real Docker daemon, real files, or saved `settings.json`.
 
 ## Next steps
 

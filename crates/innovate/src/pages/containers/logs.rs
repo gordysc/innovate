@@ -1,10 +1,8 @@
 //! Container logs tab: search with match navigation, wrap, timestamps, follow, clear, and save.
 
-use std::fs;
-
+use innovate_core::LogSource;
 use innovate_core::docker::Container;
-use innovate_core::{LogSource, NoticeLevel};
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
     AnsiLog, AnsiMatch, Button, ButtonVariant, ControlSize, FindBar, FindBarAppearance, FindBarStatusPlacement, IconButton,
     IconButtonVariant, Kit, LogView,
@@ -241,17 +239,7 @@ pub fn view(app: &App, c: &Container, k: &Kit) -> El {
                 .disabled(!has_lines)
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     let Some(text) = s.consoles.get(&save_source).map(|c| c.log().plain_text()) else { return };
-                    let mut opts = FileDialogOptions::new().filter("Log files", &["log", "txt"]);
-                    opts.title = "Save container logs".into();
-                    opts.file_name = Some(save_name.clone());
-                    tx.save_file(opts, move |s: &mut App, result, _| match result {
-                        Ok(Some(path)) => match fs::write(&path, &text) {
-                            Ok(()) => s.notify(NoticeLevel::Success, "Saved logs", Some(path.display().to_string())),
-                            Err(err) => s.notify(NoticeLevel::Error, "Couldn't save logs", Some(err.to_string())),
-                        },
-                        Ok(None) => {}
-                        Err(err) => s.notify(NoticeLevel::Error, "Couldn't open save dialog", Some(err.to_string())),
-                    });
+                    s.save_log(text, "container logs", save_name.clone(), tx);
                 })
                 .build(k)
                 .key("logs-save"),

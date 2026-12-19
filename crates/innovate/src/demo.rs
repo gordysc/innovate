@@ -1,6 +1,8 @@
 //! A made-up machine, for `--demo`, snapshots and tests: a running shop in Aspire, a Compose
 //! blog beside it, and the odds and ends a real Docker engine collects. The same on every run.
 
+pub mod engine;
+
 use std::collections::BTreeMap;
 
 use innovate_core::aspire::*;
@@ -88,12 +90,17 @@ pub fn events() -> Vec<Event> {
 pub fn open_container(app: &mut App, tab: Tab) {
     let Some(id) = app.docker.containers.iter().find(|c| c.name.starts_with("cache")).map(|c| c.id.clone()) else { return };
     containers::show(app, &id, tab);
-    app.apply(Event::ContainerDetails(Box::new(ContainerDetails {
-        id: id.clone(),
+    app.apply(Event::ContainerDetails(Box::new(redis_details(id.clone()))));
+    app.apply(Event::ConsoleLines { source: LogSource::Container(id), reset: true, lines: redis_log() });
+}
+
+fn redis_details(id: String) -> ContainerDetails {
+    ContainerDetails {
         started: Some(ago(2_520)),
         restart_policy: "no".into(),
         working_dir: "/data".into(),
         hostname: short_id(&id).into(),
+        id,
         entrypoint: vec!["/bin/sh".into()],
         cmd: vec!["-c".into(), "redis-server --requirepass $REDIS_PASSWORD".into()],
         env: vec![("REDIS_PASSWORD".into(), "q7Yw1ZkP".into()), ("PATH".into(), "/usr/local/sbin:/usr/local/bin:/usr/bin".into())],
@@ -105,7 +112,10 @@ pub fn open_container(app: &mut App, tab: Tab) {
         }],
         raw_json: "{\n  \"Id\": \"cache-ybrunmvh\",\n  \"Name\": \"/cache-ybrunmvh\",\n  \"Config\": {\n    \"Image\": \"docker.io/library/redis:8.2\",\n    \"WorkingDir\": \"/data\",\n    \"Cmd\": [\"redis-server\", \"--appendonly\", \"yes\"]\n  },\n  \"State\": {\n    \"Status\": \"running\",\n    \"Running\": true,\n    \"Pid\": 4182\n  },\n  \"NetworkSettings\": {\n    \"IPAddress\": \"172.20.0.2\"\n  }\n}".into(),
         ..ContainerDetails::default()
-    })));
+    }
+}
+
+fn redis_log() -> Vec<LogLine> {
     let lines = [
         (2_520, "\x1b[2m1:C\x1b[0m oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo"),
         (2_519, "\x1b[2m1:C\x1b[0m Redis version=8.2.1, bits=64, commit=00000000, modified=0, pid=1, just started"),
@@ -113,8 +123,7 @@ pub fn open_container(app: &mut App, tab: Tab) {
         (2_518, "\x1b[2m1:M\x1b[0m Running mode=standalone, port=6379."),
         (2_518, "\x1b[2m1:M\x1b[0m \x1b[32m* Ready to accept connections tcp\x1b[0m"),
     ];
-    let lines = lines.iter().map(|(secs, t)| LogLine { at: Some(ago(*secs)), text: (*t).into(), ..LogLine::default() }).collect();
-    app.apply(Event::ConsoleLines { source: LogSource::Container(id), reset: true, lines });
+    lines.iter().map(|(secs, t)| LogLine { at: Some(ago(*secs)), text: (*t).into(), ..LogLine::default() }).collect()
 }
 
 pub fn container_inspect(app: &mut App) {
@@ -253,9 +262,12 @@ pub fn open_image(app: &mut App, tab: crate::pages::images::Tab) {
     };
     crate::pages::images::show(app, &id);
     app.pages.images.tab = tab;
+    app.apply(Event::ImageDetails(Box::new(postgres_details(id))));
+}
+
+fn postgres_details(id: String) -> ImageDetails {
     let short = short_id(&id);
-    app.apply(Event::ImageDetails(Box::new(ImageDetails {
-        id: id.clone(),
+    ImageDetails {
         os: "linux".into(),
         arch: "amd64".into(),
         author: "PostgreSQL Docker Community".into(),
@@ -292,7 +304,8 @@ pub fn open_image(app: &mut App, tab: crate::pages::images::Tab) {
             ImageLayer { created: Some(ago(29 * 86_400)), created_by: "ADD debian-bookworm-slim.tar.xz / # buildkit".into(), size: 78_000_000, comment: String::new() },
         ],
         raw_json: format!("{{\n  \"Id\": \"{id}\",\n  \"RepoTags\": [\n    \"docker.io/library/postgres:17.6\"\n  ],\n  \"Os\": \"linux\",\n  \"Architecture\": \"amd64\",\n  \"Size\": 438000000,\n  \"ShortId\": \"{short}\"\n}}"),
-    })));
+        id,
+    }
 }
 
 pub fn open_image_pull(app: &mut App) {

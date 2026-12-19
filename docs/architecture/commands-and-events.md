@@ -7,7 +7,7 @@ Everything that crosses between the UI and the backends is defined in `crates/in
 `App` holds a `Backend` enum (`crates/innovate/src/backend.rs`):
 
 - `Backend::Live { docker, aspire }` — sends `DockerCommand` and `AspireCommand` over unbounded Tokio `mpsc` channels to the two backend actors.
-- `Backend::Channel(std::sync::mpsc::Sender<Command>)` — records outgoing commands in tests and in-process simulators.
+- `Backend::Channel(std::sync::mpsc::Sender<Command>)` — hands commands to the demo's pretend engine (`demo/engine.rs`) and to tests.
 - `Backend::Null` — drops every command, used for headless snapshots.
 
 Commands fall into two groups:

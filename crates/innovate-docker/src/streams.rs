@@ -84,7 +84,8 @@ impl StatsCalculator {
         Self::default()
     }
 
-    pub fn push(&mut self, frame: &ContainerStatsResponse) -> StatsSample {
+    /// `None` for the first frame: CPU and rates are differences, so there's nothing to show yet.
+    pub fn push(&mut self, frame: &ContainerStatsResponse) -> Option<StatsSample> {
         let at = frame.read.as_deref().and_then(parse_timestamp).unwrap_or_else(Timestamp::now);
 
         let cpu_percent = compute_cpu_percent(frame, self.prev.as_ref());
@@ -93,29 +94,23 @@ impl StatsCalculator {
         let (block_read, block_write) = sum_block_bytes(frame);
         let pids = frame.pids_stats.as_ref().and_then(|p| p.current).unwrap_or(0);
 
-        let (net_rx_rate, net_tx_rate, block_read_rate, block_write_rate) = match self.prev {
-            Some(prev) => {
-                let dt = at.duration_since(prev.at).as_secs_f64();
-                if dt > 0.0 {
-                    (
-                        net_rx.saturating_sub(prev.net_rx) as f64 / dt,
-                        net_tx.saturating_sub(prev.net_tx) as f64 / dt,
-                        block_read.saturating_sub(prev.block_read) as f64 / dt,
-                        block_write.saturating_sub(prev.block_write) as f64 / dt,
-                    )
-                } else {
-                    (0.0, 0.0, 0.0, 0.0)
-                }
-            }
-            None => (0.0, 0.0, 0.0, 0.0),
-        };
-
         let cpu_total = frame.cpu_stats.as_ref().and_then(|c| c.cpu_usage.as_ref()).and_then(|u| u.total_usage).unwrap_or(0);
         let system_cpu = frame.cpu_stats.as_ref().and_then(|c| c.system_cpu_usage).unwrap_or(0);
 
-        self.prev = Some(PrevTotals { at, net_rx, net_tx, block_read, block_write, cpu_total, system_cpu });
-
-        StatsSample { at, cpu_percent, memory, memory_limit, net_rx_rate, net_tx_rate, block_read_rate, block_write_rate, pids }
+        let prev = self.prev.replace(PrevTotals { at, net_rx, net_tx, block_read, block_write, cpu_total, system_cpu })?;
+        let dt = at.duration_since(prev.at).as_secs_f64();
+        let rate = |now: u64, before: u64| if dt > 0.0 { now.saturating_sub(before) as f64 / dt } else { 0.0 };
+        Some(StatsSample {
+            at,
+            cpu_percent,
+            memory,
+            memory_limit,
+            net_rx_rate: rate(net_rx, prev.net_rx),
+            net_tx_rate: rate(net_tx, prev.net_tx),
+            block_read_rate: rate(block_read, prev.block_read),
+            block_write_rate: rate(block_write, prev.block_write),
+            pids,
+        })
     }
 }
 
@@ -366,8 +361,9 @@ where
             match item {
                 Ok(frame) => {
                     backoff.reset();
-                    let sample = calc.push(&frame);
-                    if let Ok(mut guard) = latest.lock() {
+                    if let Some(sample) = calc.push(&frame)
+                        && let Ok(mut guard) = latest.lock()
+                    {
                         guard.insert(id.to_owned(), sample);
                     }
                 }
@@ -430,6 +426,13 @@ pub struct LogSplitter {
     stderr_buf: Vec<u8>,
 }
 
+/// The streams that hold the start of a line and not its end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unfinished {
+    pub stdout: bool,
+    pub stderr: bool,
+}
+
 impl LogSplitter {
     pub fn new() -> Self {
         Self::default()
@@ -447,6 +450,10 @@ impl LogSplitter {
                 }
             }
         }
+    }
+
+    pub fn unfinished(&self) -> Unfinished {
+        Unfinished { stdout: !self.stdout_buf.is_empty(), stderr: !self.stderr_buf.is_empty() }
     }
 
     pub fn flush_eof(&mut self, out: &mut Vec<LogLine>) {
@@ -468,15 +475,22 @@ fn emit_buffered_line(buf: &mut Vec<u8>, stderr: bool, out: &mut Vec<LogLine>) {
     buf.clear();
 }
 
-/// Tracks the high-water log timestamp so resuming after a container restart never repeats lines,
-/// while still allowing stdout and stderr lines within the same live stream to arrive slightly out
-/// of timestamp order.
+/// Remembers how far each of a container's two log streams got, so that reconnecting neither
+/// repeats a line nor skips one. They're kept apart because they arrive out of step: a line on
+/// stdout can be older than one already seen on stderr.
 #[derive(Debug, Default)]
 pub struct LogCursor {
-    max_at: Option<Timestamp>,
-    seen_at_max: Vec<(bool, String)>,
-    replay_ceiling: Option<Timestamp>,
-    seen_at_ceiling: Vec<(bool, String)>,
+    stdout: StreamCursor,
+    stderr: StreamCursor,
+}
+
+#[derive(Debug, Default)]
+struct StreamCursor {
+    last_at: Option<Timestamp>,
+    seen_at_last: Vec<String>,
+    /// Where the last connection got to. Docker replays from the start of that second.
+    replay_until: Option<Timestamp>,
+    seen_at_replay_end: Vec<String>,
 }
 
 impl LogCursor {
@@ -484,47 +498,45 @@ impl LogCursor {
         Self::default()
     }
 
-    /// Snapshots the current high-water mark as the replay deduplication ceiling for the next
-    /// stream session, and returns the floor-second `since` value for Docker's logs API.
-    pub fn prepare_reconnect(&mut self) -> Option<i32> {
-        self.replay_ceiling = self.max_at;
-        self.seen_at_ceiling = self.seen_at_max.clone();
-        let ts = self.max_at?;
-        i32::try_from(ts.as_second().max(0)).ok()
+    /// Gets ready for a replay, and returns the `since` to ask Docker for, in whole seconds. A stream
+    /// cut off mid-line is replayed from its own last line; `None` asks for everything again.
+    pub fn prepare_reconnect(&mut self, unfinished: Unfinished) -> Option<i32> {
+        self.stdout.prepare_replay();
+        self.stderr.prepare_replay();
+        let since = match unfinished {
+            Unfinished { stdout: false, stderr: false } => self.stdout.last_at.max(self.stderr.last_at),
+            Unfinished { stdout: true, stderr: false } => self.stdout.last_at,
+            Unfinished { stdout: false, stderr: true } => self.stderr.last_at,
+            Unfinished { stdout: true, stderr: true } => self.stdout.last_at.min(self.stderr.last_at),
+        };
+        i32::try_from(since?.as_second().max(0)).ok()
     }
 
-    /// Returns `true` if `line` is new (not a replay from before the last reconnect) and updates
-    /// the high-water mark.
+    /// Whether `line` is new, rather than a replay from before the last reconnect.
     pub fn accept(&mut self, line: &LogLine) -> bool {
-        let Some(at) = line.at else {
-            return true;
-        };
+        let stream = if line.stderr { &mut self.stderr } else { &mut self.stdout };
+        line.at.is_none_or(|at| stream.accept(at, &line.text))
+    }
+}
 
-        if let Some(ceiling) = self.replay_ceiling {
-            if at < ceiling {
-                return false;
-            }
-            if at == ceiling && self.seen_at_ceiling.iter().any(|(err, text)| *err == line.stderr && text == &line.text) {
-                return false;
-            }
+impl StreamCursor {
+    fn prepare_replay(&mut self) {
+        self.replay_until = self.last_at;
+        self.seen_at_replay_end.clone_from(&self.seen_at_last);
+    }
+
+    fn accept(&mut self, at: Timestamp, text: &str) -> bool {
+        if let Some(end) = self.replay_until
+            && (at < end || (at == end && self.seen_at_replay_end.iter().any(|seen| seen == text)))
+        {
+            return false;
         }
-
-        match self.max_at {
-            None => {
-                self.max_at = Some(at);
-                self.seen_at_max.push((line.stderr, line.text.clone()));
-            }
-            Some(prev) if at > prev => {
-                self.max_at = Some(at);
-                self.seen_at_max.clear();
-                self.seen_at_max.push((line.stderr, line.text.clone()));
-            }
-            Some(prev) if at == prev => {
-                if !self.seen_at_max.iter().any(|(err, text)| *err == line.stderr && text == &line.text) {
-                    self.seen_at_max.push((line.stderr, line.text.clone()));
-                }
-            }
-            Some(_) => {}
+        if self.last_at.is_none_or(|last| at > last) {
+            self.last_at = Some(at);
+            self.seen_at_last.clear();
+        }
+        if self.last_at == Some(at) {
+            self.seen_at_last.push(text.to_owned());
         }
         true
     }
@@ -710,7 +722,7 @@ async fn run_log_loop<F, S>(
         }
 
         // Snapshot cursor before waiting so neither retries nor restarts repeat already-sent lines.
-        since_next = cursor.prepare_reconnect();
+        since_next = cursor.prepare_reconnect(splitter.unfinished());
 
         match ended_with_error {
             None => {
@@ -796,7 +808,7 @@ mod tests {
     fn stats_math_computes_cpu_memory_without_cache_and_rates() {
         let mut calc = StatsCalculator::new();
 
-        // 1st frame: 500M cpu delta / 2B sys delta * 4 CPUs * 100 = 100.0%
+        // The 1st frame is only a baseline.
         let f1 = stats_frame(FrameInput {
             read: "2026-12-19T17:00:00Z",
             cpu_total: 1_500_000_000,
@@ -811,14 +823,9 @@ mod tests {
             blk_r: 10_000,
             blk_w: 20_000,
         });
-        let s1 = calc.push(&f1);
-        assert!((s1.cpu_percent - 100.0).abs() < 1e-6);
-        assert_eq!(s1.memory, 380_000_000);
-        assert_eq!(s1.memory_limit, 1_000_000_000);
-        assert_eq!(s1.net_rx_rate, 0.0);
-        assert_eq!(s1.pids, 7);
+        assert_eq!(calc.push(&f1), None);
 
-        // 2nd frame 2 seconds later: +4000 rx -> 2000/s, +1000 tx -> 500/s, +20000 read -> 10000/s, +6000 write -> 3000/s
+        // 2nd frame 2 seconds later: 500M cpu delta / 4B sys delta * 4 CPUs = 50%, +4000 rx -> 2000/s, +1000 tx -> 500/s, +20000 read -> 10000/s, +6000 write -> 3000/s
         let f2 = stats_frame(FrameInput {
             read: "2026-12-19T17:00:02Z",
             cpu_total: 2_000_000_000,
@@ -833,9 +840,11 @@ mod tests {
             blk_r: 30_000,
             blk_w: 26_000,
         });
-        let s2 = calc.push(&f2);
+        let s2 = calc.push(&f2).expect("a sample");
         assert!((s2.cpu_percent - 50.0).abs() < 1e-6);
         assert_eq!(s2.memory, 400_000_000);
+        assert_eq!(s2.memory_limit, 1_000_000_000);
+        assert_eq!(s2.pids, 7);
         assert!((s2.net_rx_rate - 2_000.0).abs() < 1e-6);
         assert!((s2.net_tx_rate - 500.0).abs() < 1e-6);
         assert!((s2.block_read_rate - 10_000.0).abs() < 1e-6);
@@ -899,7 +908,7 @@ mod tests {
         assert!(cursor.accept(&l1));
         assert!(cursor.accept(&l2));
         // Reconnect snapshots ceiling and uses floor second 17:00:05
-        assert_eq!(cursor.prepare_reconnect(), Some(l2.at.expect("ts").as_second() as i32));
+        assert_eq!(cursor.prepare_reconnect(Unfinished::default()), Some(l2.at.expect("ts").as_second() as i32));
         // Docker replays l1 and l2 when reconnecting with since=floor(ts): both dropped
         assert!(!cursor.accept(&l1));
         assert!(!cursor.accept(&l2));
@@ -907,6 +916,21 @@ mod tests {
         assert!(cursor.accept(&l3));
         assert!(cursor.accept(&l4_err));
         assert!(cursor.accept(&l4_out));
+    }
+
+    #[test]
+    fn log_cursor_replays_a_line_that_was_cut_off() {
+        let mut cursor = LogCursor::new();
+        let first = parse_log_line("2026-12-19T17:00:01Z first", false);
+        let newer_err = parse_log_line("2026-12-19T17:00:09Z newer", true);
+        let cut_off = parse_log_line("2026-12-19T17:00:05Z cut off", false);
+        assert!(cursor.accept(&first) && cursor.accept(&newer_err));
+
+        let since = cursor.prepare_reconnect(Unfinished { stdout: true, stderr: false });
+        assert_eq!(since, first.at.and_then(|at| i32::try_from(at.as_second()).ok()));
+        assert!(!cursor.accept(&first));
+        assert!(cursor.accept(&cut_off), "older than stderr, but never delivered");
+        assert!(!cursor.accept(&newer_err));
     }
 
     #[test]
@@ -1042,10 +1066,15 @@ mod tests {
                     let n = attempts_f.fetch_add(1, Ordering::SeqCst);
                     let items: Vec<Result<ContainerStatsResponse, BollardError>> = match n {
                         0 => vec![Err(BollardError::RequestTimeoutError)],
-                        _ => vec![Ok(ContainerStatsResponse {
-                            pids_stats: Some(ContainerPidsStats { current: Some(9), ..Default::default() }),
-                            ..Default::default()
-                        })],
+                        // The first frame is only a baseline, so a sample takes two.
+                        _ => [8, 9]
+                            .map(|pids| {
+                                Ok(ContainerStatsResponse {
+                                    pids_stats: Some(ContainerPidsStats { current: Some(pids), ..Default::default() }),
+                                    ..Default::default()
+                                })
+                            })
+                            .into(),
                     };
                     stream::iter(items)
                 },

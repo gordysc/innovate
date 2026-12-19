@@ -113,7 +113,7 @@ async fn run_compose_inner(
     let args = build_compose_args(project, config_files, working_dir, action, |f| Path::new(f).is_file(), |d| Path::new(d).is_dir())?;
 
     let mut cmd = process::command("docker");
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     configure_engine_env(&mut cmd, endpoint);
 
     let mut child = cmd.spawn().map_err(|err| {

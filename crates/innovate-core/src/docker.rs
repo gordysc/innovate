@@ -238,8 +238,11 @@ impl Image {
         self.tags.first().map_or_else(|| short_id(&self.id), String::as_str)
     }
 
-    /// Splits `registry:5000/name:tag` into name and tag.
+    /// Splits `registry:5000/name:tag` into name and tag, or `name@sha256:…` into name and digest.
     pub fn split_tag(reference: &str) -> (&str, &str) {
+        if let Some(split) = reference.split_once('@') {
+            return split;
+        }
         match reference.rsplit_once(':') {
             Some((name, tag)) if !tag.contains('/') => (name, tag),
             _ => (reference, "latest"),
@@ -479,6 +482,7 @@ mod tests {
         assert_eq!(Image::split_tag("localhost:5000/app"), ("localhost:5000/app", "latest"));
         assert_eq!(Image::split_tag("localhost:5000/app:v2"), ("localhost:5000/app", "v2"));
         assert_eq!(Image::split_tag("redis"), ("redis", "latest"));
+        assert_eq!(Image::split_tag("ghcr.io/org/app@sha256:1eef"), ("ghcr.io/org/app", "sha256:1eef"));
     }
 
     #[test]

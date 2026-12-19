@@ -1,10 +1,9 @@
 //! Live console output for the selected AppHost: all resources interleaved or one at a time.
 
 use std::collections::HashSet;
-use std::fs;
 
 use innovate_core::{LogSource, NoticeLevel, format};
-use rune::{El, FileDialogOptions, Key, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, Key, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
     AnsiLog, AnsiMatch, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, LogView, Select, SelectAppearance,
     SelectOption, SelectState, TextInput, natural_cmp,
@@ -234,16 +233,7 @@ fn save_console(app: &mut App, tx: &mut Tx) {
     let host_name = crate::app::app_host_name(&host);
     let suffix = app.pages.console.resource.as_deref().map_or("all", |r| r);
     let file_name = format!("{host_name}-{suffix}.log").replace(['/', '\\', ' '], "-");
-    let options = FileDialogOptions { title: "Save console output".into(), file_name: Some(file_name), ..Default::default() }
-        .filter("Log files", &["log", "txt"]);
-    tx.save_file(options, move |s: &mut App, result, _| match result {
-        Ok(Some(path)) => match fs::write(&path, text.as_bytes()) {
-            Ok(()) => s.notify(NoticeLevel::Success, "Saved console output", Some(path.display().to_string())),
-            Err(error) => s.notify(NoticeLevel::Error, "Couldn't save console output", Some(error.to_string())),
-        },
-        Ok(None) => {}
-        Err(error) => s.notify(NoticeLevel::Error, "Couldn't open save dialog", Some(error.to_string())),
-    });
+    app.save_log(text, "console output", file_name, tx);
 }
 
 // View

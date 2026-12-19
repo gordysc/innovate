@@ -184,14 +184,6 @@ pub fn finished(app: &mut App, op: OpId, result: &Result<Option<String>, String>
     }
 }
 
-/// Opens the Containers run dialog pre-filled with `reference`.
-///
-/// Replace this body with `containers::open_run(app, Some(reference))` once `containers::open_run`
-/// is merged onto `main`; for now it copies the image reference to the clipboard.
-pub fn open_run_from_image(app: &mut App, reference: String, tx: &mut Tx) {
-    app.copy(reference, "image reference", tx);
-}
-
 pub fn open_pull(app: &mut App) {
     let pull = &mut app.pages.images.pull;
     if pull.op.is_none() {
@@ -710,9 +702,9 @@ fn row_menu(app: &App, ui: &mut Ui, table: El) -> El {
         let id = img.id.clone();
         let run_ref = reference.clone();
         menu = menu
-            .item(MenuItem::new("Run container…").icon(&icons::PLAY).on_select_tx(move |s: &mut App, tx| {
+            .item(MenuItem::new("Run container…").icon(&icons::PLAY).on_select(move |s: &mut App| {
                 s.pages.images.menu = None;
-                open_run_from_image(s, run_ref.clone(), tx);
+                containers::open_run(s, Some(run_ref.clone()));
             }))
             .item(MenuItem::new("Tag…").icon(&icons::TAG).on_select({
                 let img = img.clone();
@@ -765,8 +757,8 @@ fn inspector(app: &App, k: &Kit) -> Option<El> {
     let tag_img = img.clone();
     let remove_id = img.id.clone();
     let actions = vec![
-        widgets::icon_button(k, &icons::PLAY, "Run container", move |s: &mut App, tx: &mut Tx| {
-            open_run_from_image(s, run_ref.clone(), tx);
+        widgets::icon_button(k, &icons::PLAY, "Run container", move |s: &mut App| {
+            containers::open_run(s, Some(run_ref.clone()));
         })
         .key("image-run"),
         widgets::icon_button(k, &icons::TAG, "Add tag", move |s: &mut App| open_tag(s, &tag_img)).key("image-tag"),

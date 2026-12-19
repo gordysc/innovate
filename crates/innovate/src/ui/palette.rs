@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use innovate_core::aspire::AppHostState;
+use innovate_core::aspire::{AppHostState, ResourceCommand};
 use innovate_core::docker::ContainerState;
 use innovate_core::settings::Appearance;
 use innovate_core::{AspireCommand, DockerCommand, format};
@@ -13,8 +13,8 @@ use super::Ui;
 use super::widgets;
 use crate::app::{App, Route};
 use crate::icons;
-use crate::pages::containers;
 use crate::pages::overview::jump;
+use crate::pages::{containers, images, networks, resources, volumes};
 use crate::theme;
 
 const MAX_RECENT: usize = 20;
@@ -119,7 +119,7 @@ pub enum Action {
     StopAppHost(String),
     RestartAppHost(String),
     OpenResource(String),
-    ResourceCommand { path: String, resource: String, display: String, command: String, label: String },
+    ResourceCommand(String, ResourceCommand),
     OpenContainer(String),
     ContainerAction(String, containers::Action),
     OpenImage(String),
@@ -656,7 +656,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 action: Action::OpenUrl(url.url.clone()),
             });
         }
-        if let Some(path) = &selected_path {
+        if selected_path.is_some() {
             for cmd in r.commands.iter().filter(|c| c.enabled) {
                 let glyph = match cmd.name.as_str() {
                     "start" => &icons::PLAY,
@@ -671,13 +671,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
                     subtitle: format!("Aspire resource · {}", r.kind),
                     keywords: format!("resource command {} {} {}", cmd.name, r.display_name, r.name),
                     icon: glyph,
-                    action: Action::ResourceCommand {
-                        path: path.clone(),
-                        resource: r.name.clone(),
-                        display: r.display_name.clone(),
-                        command: cmd.name.clone(),
-                        label: cmd.display_name.clone(),
-                    },
+                    action: Action::ResourceCommand(r.name.clone(), cmd.clone()),
                 });
             }
         }
@@ -891,17 +885,13 @@ pub fn execute(app: &mut App, id: &str, action: &Action, tx: &mut Tx) {
         Action::StartAppHost(path) => app.start_app_host(path),
         Action::StopAppHost(path) => app.stop_app_host(path),
         Action::RestartAppHost(path) => app.restart_app_host(path),
-        Action::OpenResource(name) => jump::resource(app, name),
-        Action::ResourceCommand { path, resource, display, command, label } => {
-            let title = format!("{label} {display}");
-            let (path, resource, command) = (path.clone(), resource.clone(), command.clone());
-            app.start(resource.clone(), title, |op| AspireCommand::Resource { op, path, resource, command });
-        }
-        Action::OpenContainer(id) => jump::container(app, id, containers::Tab::Details),
+        Action::OpenResource(name) => resources::show(app, name),
+        Action::ResourceCommand(resource, command) => resources::run_command(app, resource, command),
+        Action::OpenContainer(id) => containers::show(app, id, containers::Tab::Details),
         Action::ContainerAction(id, act) => containers::act(app, id, *act),
-        Action::OpenImage(id) => jump::image(app, id),
-        Action::OpenVolume(name) => jump::volume(app, name),
-        Action::OpenNetwork(id) => jump::network(app, id),
+        Action::OpenImage(id) => images::show(app, id),
+        Action::OpenVolume(name) => volumes::show(app, name),
+        Action::OpenNetwork(id) => networks::show(app, id),
         Action::OpenUrl(url) => app.open_url(url, tx),
         Action::SetAppearance(appearance) => app.set_appearance(*appearance, tx),
         Action::RefreshAll => {
