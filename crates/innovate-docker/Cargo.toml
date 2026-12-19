@@ -1,26 +1,47 @@
+# The Docker backend: talks to the Docker engine and the `docker` command-line tool, and answers the
+# UI's commands with events.
 [package]
 name = "innovate-docker"
+# Taken from `[workspace.package]` in the root Cargo.toml, so every crate shares them.
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# Stops `cargo publish` from uploading this crate to crates.io by mistake.
 publish = false
 
+# Applies the `[workspace.lints]` rules from the root Cargo.toml to this crate.
 [lints]
 workspace = true
 
+# `[dependencies]` are compiled into the crate itself. Versions and features live in the root
+# Cargo.toml (`[workspace.dependencies]`); `.workspace = true` picks them up from there.
 [dependencies]
+# The `Command` and `Event` types this crate receives and sends, and the Docker data types.
 innovate-core.workspace = true
+# The client for the Docker Engine API. Its `ssl` feature, turned on in the root, allows engines
+# reached over TLS.
 bollard.workspace = true
+# A cheap-to-copy byte buffer, the type bollard hands back for log output. Only a test builds
+# one directly today, so this could move to `[dev-dependencies]`.
 bytes.workspace = true
+# `StreamExt` and friends for working with async streams (logs, stats, events).
 futures-util.workspace = true
+# Timestamps in the data sent to the UI.
 jiff.workspace = true
+# Reading Docker's JSON, and the `Serialize`/`Deserialize` derives.
 serde.workspace = true
 serde_json.workspace = true
+# The `#[derive(Error)]` macro, which writes error types' `Display` and `Error` code.
 thiserror.workspace = true
+# The async runtime: tasks, timers, channels and child processes. Its features are chosen in the root.
 tokio.workspace = true
+# Logging with `tracing::warn!` and friends.
 tracing.workspace = true
 
+# `[dev-dependencies]` are compiled only for tests and examples, never into the app. (A third kind,
+# `[build-dependencies]`, is for a `build.rs` script, and this crate has none.)
 [dev-dependencies]
+# Temporary folders for tests that need files, deleted when dropped.
 tempfile.workspace = true
