@@ -16,7 +16,7 @@ The **Volumes** page lists named and anonymous Docker volumes, their driver, mea
 
 - **Search**: matches volume name, driver, mount point, container names, or `anonymous`. Press <kbd>Esc</kbd> to clear.
 - **Anonymous volumes switch**: shows or hides Docker's auto-generated 64-character anonymous volumes. This stays in sync with **Show anonymous volumes** in [Settings](/guides/settings).
-- **Measure sizes**: Docker does not return per-volume disk sizes on standard list calls. Click **Measure sizes** (or **Measure disk usage** in the inspector) to run `/system/df?verbose=true` in the background. While unmeasured, sizes show as `—` and always sort to the bottom.
+- **Measure sizes**: Docker does not return per-volume disk sizes on standard list calls. Innovate runs a background disk usage check (`/system/df?verbose=true`) after connecting; while any volume is still unmeasured, sizes show as `—` (always sorted to the bottom) and you can click **Measure sizes** in the toolbar or **Measure disk usage** in the inspector.
 - **Create volume**: click **+ Create volume** to create a named volume with a driver (default `local`) and optional key/value labels.
 - **Inspector**: displays driver, scope, size, creation time, copyable mount point path, clickable **Used by** container links, labels, and driver options.
 

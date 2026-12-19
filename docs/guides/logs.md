@@ -46,4 +46,4 @@ Click any row to open the inspector pane:
 
 - **Message and exception**: full formatted message, exception type banner, and selectable stack trace.
 - **Trace correlation**: when a log record carries a `Trace ID` and `Span ID`, click **View trace** or **Open trace at this span** to jump straight to that span in the [Traces](/guides/traces) waterfall.
-- **Details and attributes**: timestamp, resource, instance, category, event name, and every OpenTelemetry attribute, with quick actions to copy values or add an attribute filter directly from a row.
+- **Details and attributes**: timestamp, resource, instance, category, event name, a **Copy message** button in the header, selectable text throughout, and every OpenTelemetry attribute with `=` and `!=` buttons to add an attribute filter directly from a row.

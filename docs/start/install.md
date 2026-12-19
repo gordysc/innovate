@@ -1,10 +1,12 @@
 # Install
 
-Innovate publishes ready-made Linux packages on [GitHub Releases](https://github.com/gordysc/innovate/releases/latest). macOS and Windows packages are not published yet; build from source on those platforms.
+Innovate publishes ready-made Linux packages on [GitHub Releases](https://github.com/gordysc/innovate/releases/latest). There are no macOS or Windows packages yet, and nobody has tested Innovate on macOS or Windows—build from source to try it on those systems.
 
 ## Linux packages
 
-Download the package for your distribution and architecture (`x86_64` or `aarch64`) from the latest release:
+Releases include Linux `x86_64` (`x64`) and `aarch64` (`arm64`) packages built on Ubuntu 22.04. They require **glibc 2.35 or newer** (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch Linux, and other recent distributions).
+
+Download the file for your system and architecture from the latest release:
 
 | System | Package | How to install |
 | --- | --- | --- |
@@ -14,16 +16,16 @@ Download the package for your distribution and architecture (`x86_64` or `aarch6
 
 ### Verify a download
 
-Every release includes a `SHA256SUMS` file and a GitHub build provenance attestation.
+Every release includes a `SHA256SUMS` file and a GitHub build provenance attestation for each package.
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
 gh attestation verify innovate*.deb -R gordysc/innovate
 ```
 
-## Build from source (macOS, Windows, and Linux)
+## Build from source (Linux, macOS, and Windows)
 
-Innovate is written for Linux, macOS, and Windows. To build it yourself:
+Innovate's code includes platform support for Linux, macOS, and Windows, but **nobody has tested it on macOS or Windows yet**. If you build it there and hit a bug, please open an issue.
 
 1. Install [Rust](https://rustup.rs). The workspace requires Rust 1.95 or newer; `rust-toolchain.toml` installs the stable toolchain automatically.
 2. On Linux, install the Wayland and keyboard headers:
@@ -44,15 +46,25 @@ Then pick what you want:
 
 | Command | What it does |
 | --- | --- |
-| `make app/run` | Builds Innovate and runs it, with nothing to install |
-| `make app/install` | Builds it and adds it to your app launcher, for you alone |
-| `make package/build` | Builds installers for your system into `dist/` |
+| `make app/run` | Builds Innovate in release mode and runs it, with nothing to install |
+| `make app/install` | Builds it and adds it to your app launcher for your user only |
+| `make package/build` | Builds installers for this system into `dist/` |
 
 `make` on its own lists every command.
 
-On Linux, `make app/install` puts the app, its icon and its launcher entry under `~/.local`; add `PREFIX=/some/where` to choose another place. On macOS it puts `Innovate.app` in `~/Applications`. It prints what it installed, and deleting those files uninstalls it.
+- On Linux, `make app/install` installs the binary, icon, and `.desktop` launcher entry under `~/.local` (pass `PREFIX=/some/where` to choose another folder). `make package/build` defaults to `FORMATS=deb,tar-gz`; pass `FORMATS=deb,appimage,tar-gz` if `appimagetool` is installed.
+- On macOS, `make app/install` builds `Innovate.app` and copies it to `~/Applications`, and `make package/build` defaults to `FORMATS=dmg,app-zip`. Both macOS targets are untested.
+- Deleting the files that `make app/install` prints uninstalls the app.
 
-Without `make`, as on most Windows machines, run `cargo build --release -p innovate`. The app is then at `target/release/innovate` (`target\release\innovate.exe` on Windows).
+Without `make` (such as on Windows), run:
+
+```sh
+cargo build --release --locked -p innovate
+```
+
+The binary is written to `target/release/innovate` (`target\release\innovate.exe` on Windows).
+
+Maintainers can also trigger macOS and Windows builds on demand in GitHub Actions; see [Releases](/contributing/releases#manual-builds-for-macos-and-windows).
 
 ## Requirements for live tools
 

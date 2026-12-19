@@ -20,7 +20,7 @@ The user and architecture docs live in `docs/` (`make docs/dev` to work on them)
 
 ## Send a pull request
 
-- Run `make check/all`.
+- Run `make check/all` (and `make docs/build` if you changed `docs/`).
 - Title it as a [Conventional Commit](https://www.conventionalcommits.org), such as
   `fix(logs): keep the scroll position when filtering`. Pull requests are squashed, so the title
   becomes the commit.
@@ -37,4 +37,6 @@ with `make check/live`. It may only touch objects it creates.
 ## Release
 
 Set the version in `Cargo.toml`, merge, then push a matching tag such as `v0.2.0`. The release
-workflow builds and publishes the packages.
+workflow builds and publishes Linux (`x86_64` and `arm64`) packages. See
+[docs/contributing/releases.md](docs/contributing/releases.md) for details, including the manual
+`macos_and_windows` option.
