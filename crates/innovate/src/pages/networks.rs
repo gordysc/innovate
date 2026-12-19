@@ -310,7 +310,17 @@ fn disconnect_member(app: &mut App, network_id: &str, member: &NetworkMember) {
     let network = network_id.to_owned();
     let container = member.id.clone();
     let name = member.name.clone();
-    app.start(network.clone(), format!("Disconnecting {name}"), |op| DockerCommand::Disconnect { op, network, container });
+    let from = network_by_id(&app.docker, network_id).map_or("this network", |n| &n.name);
+    let confirm = Confirm::new(
+        format!("Disconnect {name}?"),
+        format!("It loses its connections on {from} straight away. You can connect it again later."),
+        "Disconnect",
+        move |s, _| {
+            let (network, container) = (network.clone(), container.clone());
+            s.start(network.clone(), format!("Disconnecting {name}"), |op| DockerCommand::Disconnect { op, network, container });
+        },
+    );
+    app.ask(confirm);
 }
 
 fn submit_create(app: &mut App) {
