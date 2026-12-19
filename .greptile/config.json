@@ -3,5 +3,6 @@
   "commentTypes": ["logic", "syntax"],
   "autoReview": ["open"],
   "excludeAuthors": ["dependabot[bot]"],
+  "ignoreKeywords": "skip-greptile",
   "ignorePatterns": "Cargo.lock\nassets/**\n**/*.ttf"
 }
