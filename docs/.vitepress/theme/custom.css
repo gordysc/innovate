@@ -1,0 +1,509 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/Geist.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/GeistMono.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Tokens derived directly from crates/innovate/src/theme.rs */
+:root {
+  --vp-font-family-base: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --vp-font-family-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f4f5f7;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f7f7f9;
+
+  --vp-c-border: #d9dbe0;
+  --vp-c-divider: #e6e7eb;
+  --vp-c-gutter: #e6e7eb;
+
+  --vp-c-text-1: #17181d;
+  --vp-c-text-2: #5d616b;
+  --vp-c-text-3: #5d616b;
+
+  --vp-c-brand-1: #4f57e0;
+  --vp-c-brand-2: #3f46c9;
+  --vp-c-brand-3: #4f57e0;
+  --vp-c-brand-soft: rgba(79, 87, 224, 0.11);
+
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-bg: #4f57e0;
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-hover-bg: #3f46c9;
+  --vp-button-brand-active-border: transparent;
+  --vp-button-brand-active-text: #ffffff;
+  --vp-button-brand-active-bg: #363db3;
+
+  --vp-button-alt-border: #d9dbe0;
+  --vp-button-alt-text: #17181d;
+  --vp-button-alt-bg: #f7f7f9;
+  --vp-button-alt-hover-border: #c5c8d1;
+  --vp-button-alt-hover-text: #17181d;
+  --vp-button-alt-hover-bg: #f0f1f3;
+
+  --vp-sidebar-bg-color: #f4f5f7;
+  --vp-nav-bg-color: rgba(255, 255, 255, 0.92);
+  --vp-code-block-bg: #f7f7f9;
+  --vp-code-tab-bg: #f0f1f3;
+
+  /* App semantic hues */
+  --inn-surface-0: #ffffff;
+  --inn-surface-1: #f7f7f9;
+  --inn-surface-2: #f0f1f3;
+  --inn-surface-deep: #f4f5f7;
+  --inn-border: #d9dbe0;
+  --inn-border-weak: #e6e7eb;
+  --inn-aspire: #7b46cc;
+  --inn-aspire-soft: rgba(123, 70, 204, 0.11);
+  --inn-docker: #1f70bf;
+  --inn-docker-soft: rgba(31, 112, 191, 0.11);
+  --inn-good: #18794e;
+  --inn-good-soft: rgba(24, 121, 78, 0.11);
+  --inn-warn: #9a5b13;
+  --inn-warn-soft: rgba(154, 91, 19, 0.12);
+  --inn-bad: #c42b2b;
+  --inn-bad-soft: rgba(196, 43, 43, 0.1);
+  --inn-shadow: 0 18px 48px rgba(23, 24, 29, 0.1), 0 2px 8px rgba(23, 24, 29, 0.06);
+}
+
+.dark {
+  --vp-c-bg: #0f1013;
+  --vp-c-bg-alt: #08090b;
+  --vp-c-bg-elv: #15171c;
+  --vp-c-bg-soft: #15171c;
+
+  --vp-c-border: #2c303a;
+  --vp-c-divider: #22252e;
+  --vp-c-gutter: #1b1e25;
+
+  --vp-c-text-1: #eceef2;
+  --vp-c-text-2: #a5aab7;
+  --vp-c-text-3: #969ba8;
+
+  --vp-c-brand-1: #8f98ff;
+  --vp-c-brand-2: #a8afff;
+  --vp-c-brand-3: #8f98ff;
+  --vp-c-brand-soft: rgba(143, 152, 255, 0.15);
+
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: #0d0e12;
+  --vp-button-brand-bg: #8f98ff;
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: #0d0e12;
+  --vp-button-brand-hover-bg: #a8afff;
+  --vp-button-brand-active-border: transparent;
+  --vp-button-brand-active-text: #0d0e12;
+  --vp-button-brand-active-bg: #7983f7;
+
+  --vp-button-alt-border: #2c303a;
+  --vp-button-alt-text: #eceef2;
+  --vp-button-alt-bg: #15171c;
+  --vp-button-alt-hover-border: #3c414f;
+  --vp-button-alt-hover-text: #eceef2;
+  --vp-button-alt-hover-bg: #1c1f26;
+
+  --vp-sidebar-bg-color: #08090b;
+  --vp-nav-bg-color: rgba(15, 16, 19, 0.9);
+  --vp-code-block-bg: #15171c;
+  --vp-code-tab-bg: #1c1f26;
+
+  --inn-surface-0: #0f1013;
+  --inn-surface-1: #15171c;
+  --inn-surface-2: #1c1f26;
+  --inn-surface-deep: #08090b;
+  --inn-border: #2c303a;
+  --inn-border-weak: #22252e;
+  --inn-aspire: #c49cff;
+  --inn-aspire-soft: rgba(196, 156, 255, 0.14);
+  --inn-docker: #74bfff;
+  --inn-docker-soft: rgba(116, 191, 255, 0.14);
+  --inn-good: #4cc38a;
+  --inn-good-soft: rgba(76, 195, 138, 0.14);
+  --inn-warn: #f0b45a;
+  --inn-warn-soft: rgba(240, 180, 90, 0.14);
+  --inn-bad: #ff7a7a;
+  --inn-bad-soft: rgba(255, 122, 122, 0.14);
+  --inn-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+
+/* Refine typography and native-app feel */
+.VPNavBar {
+  backdrop-filter: blur(12px);
+}
+
+.VPNavBarTitle .logo {
+  height: 24px;
+  width: 24px;
+  border-radius: 6px;
+}
+
+.VPSidebar {
+  border-right: 1px solid var(--vp-c-divider);
+}
+
+.VPSidebarItem.is-active > .item .link {
+  font-weight: 600;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  letter-spacing: -0.015em;
+}
+
+.vp-doc table {
+  width: 100%;
+  display: table;
+  border-collapse: collapse;
+}
+
+.vp-doc th,
+.vp-doc td {
+  border-color: var(--vp-c-divider);
+}
+
+.vp-doc kbd {
+  display: inline-block;
+  padding: 0.12rem 0.42rem;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8em;
+  line-height: 1.4;
+  color: var(--vp-c-text-1);
+  background: var(--inn-surface-1);
+  border: 1px solid var(--inn-border);
+  border-radius: 5px;
+  box-shadow: inset 0 -1px 0 var(--inn-border);
+}
+
+/* Theme-switching screenshots */
+.inn-shot {
+  margin: 1.5rem 0 1.75rem;
+}
+
+.inn-shot-frame {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--inn-border);
+  background: var(--inn-surface-deep);
+  box-shadow: var(--inn-shadow);
+}
+
+.inn-shot-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.inn-shot-dark {
+  display: none !important;
+}
+
+.inn-shot-light {
+  display: block !important;
+}
+
+.dark .inn-shot-dark {
+  display: block !important;
+}
+
+.dark .inn-shot-light {
+  display: none !important;
+}
+
+.inn-shot-caption {
+  margin-top: 0.65rem;
+  font-size: 0.875rem;
+  color: var(--vp-c-text-2);
+  text-align: center;
+}
+
+/* Diagrams */
+.inn-diagram {
+  margin: 1.5rem 0 1.75rem;
+  padding: 1.25rem;
+  border-radius: 10px;
+  border: 1px solid var(--inn-border-weak);
+  background: var(--inn-surface-1);
+  overflow-x: auto;
+}
+
+.inn-diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.inn-diagram-caption {
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--vp-c-text-2);
+  text-align: center;
+}
+
+/* Custom home page */
+.VPHome {
+  padding-bottom: 4rem !important;
+}
+
+.inn-home {
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 3rem 24px 2rem;
+}
+
+.inn-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1.25rem;
+}
+
+.inn-hero-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.inn-hero-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+}
+
+.inn-hero-eyebrow {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: var(--inn-surface-1);
+  border: 1px solid var(--inn-border-weak);
+}
+
+.inn-hero h1 {
+  margin: 0;
+  max-width: 18ch;
+  font-size: clamp(2.1rem, 4.8vw, 3.35rem);
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--vp-c-text-1);
+}
+
+.inn-hero-lead {
+  margin: 0;
+  max-width: 60ch;
+  font-size: clamp(1rem, 1.8vw, 1.15rem);
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+
+.inn-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.inn-home a.inn-btn,
+.vp-doc a.inn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  height: 40px;
+  padding: 0 1.15rem;
+  border-radius: 8px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.inn-home a.inn-btn-primary,
+.vp-doc a.inn-btn-primary {
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
+  border: 1px solid transparent;
+}
+
+.inn-home a.inn-btn-primary:hover,
+.vp-doc a.inn-btn-primary:hover {
+  background: var(--vp-button-brand-hover-bg);
+  color: var(--vp-button-brand-hover-text);
+}
+
+.inn-home a.inn-btn-secondary,
+.vp-doc a.inn-btn-secondary {
+  background: var(--vp-button-alt-bg);
+  color: var(--vp-button-alt-text);
+  border: 1px solid var(--vp-button-alt-border);
+}
+
+.inn-home a.inn-btn-secondary:hover,
+.vp-doc a.inn-btn-secondary:hover {
+  background: var(--vp-button-alt-hover-bg);
+  color: var(--vp-button-alt-hover-text);
+  border-color: var(--vp-button-alt-hover-border);
+}
+
+.inn-hero-shot {
+  width: 100%;
+  margin-top: 2rem;
+}
+
+.inn-hero-shot .inn-shot {
+  margin: 0;
+}
+
+.inn-features-section {
+  margin-top: 4rem;
+}
+
+.inn-features-heading,
+.vp-doc h2.inn-features-heading {
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--vp-c-text-1);
+  margin: 0 0 1.25rem;
+  padding-top: 0;
+  border-top: none;
+}
+
+.inn-features {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.inn-home a.inn-feature-card,
+.vp-doc a.inn-feature-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.25rem;
+  border-radius: 10px;
+  background: var(--inn-surface-1);
+  border: 1px solid var(--inn-border-weak);
+  text-decoration: none;
+  color: var(--vp-c-text-1);
+  font-weight: 400;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.inn-home a.inn-feature-card:hover,
+.vp-doc a.inn-feature-card:hover {
+  border-color: var(--vp-c-brand-1);
+  background: var(--inn-surface-2);
+  color: var(--vp-c-text-1);
+}
+
+.inn-feature-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.inn-feature-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--inn-surface-0);
+  border: 1px solid var(--inn-border-weak);
+  color: var(--vp-c-brand-1);
+  flex-shrink: 0;
+}
+
+.inn-feature-card h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.inn-feature-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+  flex-grow: 1;
+}
+
+.inn-feature-link {
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+}
+
+.inn-pillars {
+  margin-top: 3rem;
+  padding: 1.5rem;
+  border-radius: 10px;
+  background: var(--inn-surface-1);
+  border: 1px solid var(--inn-border-weak);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.inn-pillar h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.inn-pillar p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+}
+
+@media (max-width: 960px) {
+  .inn-features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .inn-pillars {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .inn-home {
+    padding: 2rem 16px 1.5rem;
+  }
+  .inn-features {
+    grid-template-columns: 1fr;
+  }
+  .inn-hero-actions {
+    width: 100%;
+  }
+  .inn-btn {
+    flex: 1 1 auto;
+  }
+  .vp-doc table {
+    display: block;
+    overflow-x: auto;
+  }
+}

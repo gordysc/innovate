@@ -140,6 +140,8 @@ pub struct Aspire {
     pub logs: VecDeque<LogEntry>,
     /// Newest first.
     pub traces: Vec<Trace>,
+    /// Grows whenever spans arrive, since a span can change without changing any count.
+    pub traces_revision: u64,
     pub instruments: Vec<Instrument>,
     pub metric: Option<MetricData>,
     /// Why logs, traces and metrics can't be read.
@@ -197,6 +199,7 @@ impl Aspire {
 
     /// Adds spans to their traces, rebuilding only the traces that grew.
     fn push_spans(&mut self, spans: Vec<Span>) {
+        self.traces_revision += 1;
         let mut grown: HashMap<String, Vec<Span>> = HashMap::new();
         for span in spans {
             grown.entry(span.trace_id.clone()).or_default().push(span);

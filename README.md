@@ -7,6 +7,7 @@
 **Your Aspire apps and everything Docker, in one native window.**
 
 [![CI](https://github.com/gordysc/innovate/actions/workflows/ci.yml/badge.svg)](https://github.com/gordysc/innovate/actions/workflows/ci.yml)
+[![Docs](https://github.com/gordysc/innovate/actions/workflows/docs.yml/badge.svg)](https://gordysc.github.io/innovate/)
 [![Release](https://img.shields.io/github/v/release/gordysc/innovate)](https://github.com/gordysc/innovate/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -100,6 +101,9 @@ flowchart LR
 The window never waits on anything: it sends commands and draws whatever the backends last reported.
 Resources and console output come from the Aspire CLI. Logs and traces come from the dashboard that
 each AppHost already runs, and metrics from the database it keeps.
+
+Read the [documentation](https://gordysc.github.io/innovate/) for full guides, architecture notes,
+and troubleshooting.
 
 ## Licence
 

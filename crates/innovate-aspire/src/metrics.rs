@@ -253,12 +253,18 @@ fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Ti
          WHERE dimension_id = ?1
          ORDER BY ordinal",
     )?;
+    // The last point before the window is read too: a counter's first increase inside the window
+    // is measured from it.
     let mut point_stmt = conn.prepare(
         "SELECT point_type, start_time_ticks, end_time_ticks,
                 integer_value, double_value, histogram_sum, histogram_count,
-                bucket_counts, explicit_bounds
+                bucket_counts, explicit_bounds, repeat_count
          FROM telemetry_metric_points
-         WHERE dimension_id = ?1 AND end_time_ticks >= ?2
+         WHERE dimension_id = ?1
+           AND (end_time_ticks >= ?2
+                OR point_id = (SELECT point_id FROM telemetry_metric_points
+                               WHERE dimension_id = ?1 AND end_time_ticks < ?2
+                               ORDER BY end_time_ticks DESC, point_id DESC LIMIT 1))
          ORDER BY start_time_ticks ASC, end_time_ticks ASC, point_id ASC",
     )?;
 
@@ -287,6 +293,7 @@ fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Ti
                     let hist_count: Option<i64> = row.get(6)?;
                     let bucket_counts: Option<Vec<u8>> = row.get(7)?;
                     let explicit_bounds: Option<Vec<u8>> = row.get(8)?;
+                    let repeats: i64 = row.get(9)?;
 
                     let value = match point_type {
                         1 => MetricValue::Number(int_val.unwrap_or(0) as f64),
@@ -300,7 +307,12 @@ fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Ti
                         _ => MetricValue::Number(dbl_val.or_else(|| int_val.map(|v| v as f64)).unwrap_or(0.0)),
                     };
 
-                    Ok(MetricPoint { start: ticks_to_timestamp(start_ticks), end: ticks_to_timestamp(end_ticks), value })
+                    Ok(MetricPoint {
+                        start: ticks_to_timestamp(start_ticks),
+                        end: ticks_to_timestamp(end_ticks),
+                        reports: u32::try_from(repeats).unwrap_or(1).max(1),
+                        value,
+                    })
                 })?
                 .collect::<Result<_, _>>()?;
 
@@ -549,11 +561,11 @@ mod tests {
         conn.execute("INSERT INTO telemetry_metric_dimension_attributes VALUES (1, 0, 'gen', 'gen2')", []).expect("attr1");
         conn.execute("INSERT INTO telemetry_metric_dimension_attributes VALUES (3, 0, 'route', '/weather')", []).expect("attr3");
 
-        // Int point (old and recent)
+        // Int points: two before the window, one inside it that was reported three times.
         conn.execute(
             "INSERT INTO telemetry_metric_points (dimension_id, point_type, start_time_ticks, end_time_ticks, repeat_count, integer_value, flags)
-             VALUES (1, 1, ?1, ?1, 1, 5, 0), (1, 1, ?2, ?2, 3, 12, 0)",
-            (t_old, t_recent),
+             VALUES (1, 1, ?1, ?1, 1, 4, 0), (1, 1, ?2, ?2, 1, 5, 0), (1, 1, ?3, ?3, 3, 12, 0)",
+            (t_old - TICKS_PER_SECOND, t_old, t_recent),
         )
         .expect("int points");
 
@@ -583,7 +595,7 @@ mod tests {
         assert_eq!(kind_of("active.connections"), InstrumentKind::UpDownCounter);
         assert_eq!(kind_of("request.duration"), InstrumentKind::Histogram);
 
-        // Window of 60 seconds should exclude the 600s-old point.
+        // A 60 second window holds the recent point, after the one before the window as its baseline.
         let gc = load_metric_data(
             &db_path,
             &InstrumentId { resource: "apiservice".into(), meter: "System.Runtime".into(), name: "gc.collections".into() },
@@ -593,8 +605,8 @@ mod tests {
         .expect("gc");
         assert_eq!(gc.series.len(), 1);
         assert_eq!(gc.series[0].attributes, vec![("gen".into(), "gen2".into())]);
-        assert_eq!(gc.series[0].points.len(), 1);
-        assert_eq!(gc.series[0].points[0].value, MetricValue::Number(12.0));
+        let points: Vec<_> = gc.series[0].points.iter().map(|p| (p.value.clone(), p.reports)).collect();
+        assert_eq!(points, [(MetricValue::Number(5.0), 1), (MetricValue::Number(12.0), 3)]);
 
         let hist = load_metric_data(
             &db_path,
