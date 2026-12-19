@@ -96,7 +96,12 @@ type Done = Option<(Op, Result<Option<String>, String>)>;
 fn docker(app: &mut App, command: DockerCommand) -> Done {
     use DockerCommand as D;
     let op = match command {
-        D::Refresh | D::MeasureDisk | D::WatchStats(_) | D::UnwatchLogs { .. } => return None,
+        D::Refresh | D::WatchStats(_) | D::UnwatchLogs { .. } => return None,
+        D::MeasureDisk => {
+            let usage = app.docker.disk.unwrap_or_else(disk);
+            app.apply(Event::DiskUsage(usage));
+            return None;
+        }
         D::InspectContainer { id } => {
             if let Some(c) = app.docker.container(&id) {
                 let details = container_details(c);
@@ -283,7 +288,21 @@ fn docker(app: &mut App, command: DockerCommand) -> Done {
             app.apply(Event::Networks(list));
             op
         }
-        D::Pull { op, .. } | D::Connect { op, .. } | D::PruneBuildCache { op } => return Some((op, Err(DEMO_ONLY.into()))),
+        D::PruneBuildCache { op } => {
+            let freed = if let Some(mut usage) = app.docker.disk {
+                let freed = usage.build_cache.reclaimable;
+                usage.build_cache.size = usage.build_cache.size.saturating_sub(freed);
+                usage.build_cache.reclaimable = 0;
+                usage.build_cache.count = usage.build_cache.active;
+                app.apply(Event::DiskUsage(usage));
+                freed
+            } else {
+                0
+            };
+            let detail = if freed > 0 { format!("Freed {}", innovate_core::format::bytes(freed)) } else { "Nothing to remove".into() };
+            return Some((op, Ok(Some(detail))));
+        }
+        D::Pull { op, .. } | D::Connect { op, .. } => return Some((op, Err(DEMO_ONLY.into()))),
     };
     Some((op, Ok(None)))
 }
@@ -473,5 +492,25 @@ mod tests {
         drain(&mut app, &inbox);
         assert!(app.docker.details(&id).is_some());
         assert!(app.consoles.contains_key(&LogSource::Container(id)));
+    }
+
+    #[test]
+    fn pruning_build_cache_in_demo_frees_space_and_export_reports_demo() {
+        let (commands, inbox) = mpsc::channel();
+        let mut app = super::super::app(Backend::Channel(commands));
+        app.settings.confirm_destructive = false;
+        let before = app.docker.disk.expect("demo disk").build_cache.reclaimable;
+        assert!(before > 0);
+
+        crate::pages::overview::ask_prune_build_cache(&mut app, before);
+        drain(&mut app, &inbox);
+        let after = app.docker.disk.expect("disk after prune").build_cache;
+        assert_eq!(after.reclaimable, 0);
+        assert_eq!(after.size, 0);
+        assert!(app.toasts.iter().any(|t| t.notice.detail.as_deref() == Some("Freed 6.12 GB")));
+
+        app.start_export_app_host(SHOP, "/tmp/Shop-telemetry.zip".into());
+        drain(&mut app, &inbox);
+        assert!(app.toasts.iter().any(|t| t.notice.title == "Exporting Shop telemetry failed"));
     }
 }

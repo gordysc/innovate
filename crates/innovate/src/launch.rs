@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use innovate_core::{Event, EventSink};
 use jiff::Timestamp;
-use rune::{AppHandle, AppSpec, Chrome};
+use rune::{AppHandle, AppSpec, Chrome, WindowGeometry};
 
 use crate::app::{App, Route, color_scheme};
 use crate::backend::Backend;
 use crate::{demo, store, theme, ui};
 
 const APP_ID: &str = "dev.innovate.Innovate";
-const SIZE: (f32, f32) = (1280.0, 800.0);
+pub const DEFAULT_SIZE: (f32, f32) = (1280.0, 800.0);
+pub const MIN_SIZE: (f32, f32) = (860.0, 520.0);
 const ICON: &[u8] = include_bytes!("../assets/icon.png");
 const FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/Geist.ttf"), include_bytes!("../assets/fonts/GeistMono.ttf")];
 
@@ -77,6 +78,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("networks-unavailable", demo::open_networks_unavailable),
     ("overview-healthy", demo::overview_healthy),
     ("overview-first-run", demo::overview_first_run),
+    ("overview-prune-cache", demo::overview_prune_cache),
     ("palette", demo::palette),
     ("palette-search", demo::palette_search),
     ("settings-notices", demo::settings_notices),
@@ -87,6 +89,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("projects-new-dialog", demo::projects_new_dialog),
     ("projects-integration-dialog", demo::projects_integration_dialog),
     ("projects-discover-dialog", demo::projects_discover_dialog),
+    ("projects-export-dialog", demo::projects_export_dialog),
     ("resources-graph", demo::resources_graph),
     ("resources-inspector", demo::resources_inspector),
     ("resources-graph-inspector", demo::resources_graph_inspector),
@@ -96,14 +99,37 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("resources-loading", demo::resources_loading),
 ];
 
+/// The launch size for a live window: `saved`, clamped to at least [`MIN_SIZE`], or [`DEFAULT_SIZE`].
+pub fn restored_window_size(saved: Option<(f32, f32)>) -> (f32, f32) {
+    match saved {
+        Some((w, h)) if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 => (w.max(MIN_SIZE.0), h.max(MIN_SIZE.1)),
+        _ => DEFAULT_SIZE,
+    }
+}
+
+/// Normal logical size reported by the window system, ignoring maximized, full-screen and zero sizes.
+pub fn logical_window_size(geometry: WindowGeometry) -> Option<(f32, f32)> {
+    if geometry.maximized || geometry.full_screen {
+        return None;
+    }
+    let (pw, ph) = geometry.physical_size;
+    let scale = geometry.scale_factor;
+    if pw == 0 || ph == 0 || !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let w = (f64::from(pw) / scale).round() as f32;
+    let h = (f64::from(ph) / scale).round() as f32;
+    (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some((w.max(MIN_SIZE.0), h.max(MIN_SIZE.1)))
+}
+
 pub fn spec() -> AppSpec<App> {
     AppSpec {
-        min_size: Some((860.0, 520.0)),
+        min_size: Some(MIN_SIZE),
         scenes: SCENES,
         fonts: FONTS,
         families: ("Geist", "Geist Mono"),
         on_key: Some(ui::on_key),
-        ..AppSpec::new("Innovate", SIZE, || demo::app(Backend::Null), ui::view)
+        ..AppSpec::new("Innovate", DEFAULT_SIZE, || demo::app(Backend::Null), ui::view)
     }
 }
 
@@ -137,6 +163,8 @@ pub fn run() {
     let path = store::settings_path();
     let settings = path.as_deref().map(store::load).unwrap_or_default();
     let scheme = color_scheme(settings.appearance);
+    let mut app_spec = spec();
+    app_spec.size = restored_window_size(settings.window);
 
     // The backends need the window's handle, and the window needs the backends' senders, so
     // events wait here until the window is up.
@@ -145,12 +173,21 @@ pub fn run() {
     let docker = innovate_docker::spawn(runtime.handle(), Arc::clone(&sink));
     let aspire = innovate_aspire::spawn(runtime.handle(), Arc::clone(&sink));
 
-    let app = spec().with_init(move || {
-        let mut app = App::new(settings, Backend::Live { docker, aspire }, Timestamp::now());
-        app.settings_path = path;
-        app.events = Some(sink);
-        app
-    });
+    let app = app_spec
+        .with_init(move || {
+            let mut app = App::new(settings, Backend::Live { docker, aspire }, Timestamp::now());
+            app.settings_path = path;
+            app.events = Some(sink);
+            app
+        })
+        .on_window_geometry(|s, geometry, _| {
+            if let Some(size) = logical_window_size(geometry) {
+                s.note_window_size(size);
+            }
+            false
+        })
+        .on_close(|s, _| s.save_window_size())
+        .on_quit(|s, _| s.save_window_size());
     let handle: AppHandle<App> = app.handle();
     let clock = handle.clone();
     runtime.spawn(async move {
@@ -179,4 +216,33 @@ pub fn run() {
 /// The kit the window is drawn with, for tests.
 pub fn kit(dark: bool) -> rune_kit::Kit {
     theme::kit(dark)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_window_size_clamps_to_minimum_and_rejects_invalid_values() {
+        assert_eq!(restored_window_size(None), DEFAULT_SIZE);
+        assert_eq!(restored_window_size(Some((1440.0, 920.0))), (1440.0, 920.0));
+        assert_eq!(restored_window_size(Some((400.0, 300.0))), MIN_SIZE);
+        assert_eq!(restored_window_size(Some((1200.0, 300.0))), (1200.0, MIN_SIZE.1));
+        assert_eq!(restored_window_size(Some((0.0, 800.0))), DEFAULT_SIZE);
+        assert_eq!(restored_window_size(Some((-100.0, 800.0))), DEFAULT_SIZE);
+        assert_eq!(restored_window_size(Some((f32::NAN, 800.0))), DEFAULT_SIZE);
+        assert_eq!(restored_window_size(Some((f32::INFINITY, 800.0))), DEFAULT_SIZE);
+    }
+
+    #[test]
+    fn logical_window_size_scales_and_ignores_maximized_fullscreen_and_minimized() {
+        let geom = |phys, scale, max, fs| WindowGeometry::from_parts(phys, scale, true, max, fs);
+        assert_eq!(logical_window_size(geom((2880, 1800), 2.0, false, false)), Some((1440.0, 900.0)));
+        assert_eq!(logical_window_size(geom((1600, 1000), 1.25, false, false)), Some((1280.0, 800.0)));
+        assert_eq!(logical_window_size(geom((600, 400), 1.0, false, false)), Some(MIN_SIZE));
+        assert_eq!(logical_window_size(geom((2560, 1440), 1.0, true, false)), None);
+        assert_eq!(logical_window_size(geom((2560, 1440), 1.0, false, true)), None);
+        assert_eq!(logical_window_size(geom((0, 0), 1.0, false, false)), None);
+        assert_eq!(logical_window_size(geom((1280, 800), 0.0, false, false)), None);
+    }
 }

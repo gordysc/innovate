@@ -118,6 +118,7 @@ pub enum Action {
     StartAppHost(String),
     StopAppHost(String),
     RestartAppHost(String),
+    ExportAppHost(String),
     OpenResource(String),
     ResourceCommand(String, ResourceCommand),
     OpenContainer(String),
@@ -606,6 +607,15 @@ pub fn entries(app: &App) -> Vec<Entry> {
                     icon: &icons::RESTART,
                     action: Action::RestartAppHost(host.path.clone()),
                 });
+                out.push(Entry {
+                    id: format!("action:export-apphost:{}", host.path),
+                    category: Category::Action,
+                    title: format!("Export {name} telemetry"),
+                    subtitle: "Zip with logs and environment details".to_owned(),
+                    keywords: format!("apphost export telemetry zip logs traces metrics {name}"),
+                    icon: &icons::DOWNLOAD,
+                    action: Action::ExportAppHost(host.path.clone()),
+                });
                 if let Some(url) = &host.dashboard_url {
                     out.push(Entry {
                         id: format!("action:dashboard:{}", host.path),
@@ -885,6 +895,7 @@ pub fn execute(app: &mut App, id: &str, action: &Action, tx: &mut Tx) {
         Action::StartAppHost(path) => app.start_app_host(path),
         Action::StopAppHost(path) => app.stop_app_host(path),
         Action::RestartAppHost(path) => app.restart_app_host(path),
+        Action::ExportAppHost(path) => app.ask_export_app_host(path),
         Action::OpenResource(name) => resources::show(app, name),
         Action::ResourceCommand(resource, command) => resources::run_command(app, resource, command),
         Action::OpenContainer(id) => containers::show(app, id, containers::Tab::Details),
@@ -1199,6 +1210,14 @@ mod tests {
         }
         assert!(catalog.iter().any(|e| matches!(e.action, Action::SetAppearance(Appearance::Dark))));
         assert!(catalog.iter().any(|e| matches!(e.action, Action::OpenUrl(_))));
+        let exports: Vec<_> = catalog
+            .iter()
+            .filter_map(|e| match &e.action {
+                Action::ExportAppHost(path) => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(exports, vec![demo::SHOP], "only running AppHosts offer export");
     }
 
     #[test]

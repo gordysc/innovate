@@ -435,6 +435,12 @@ pub fn overview_first_run(app: &mut App) {
     app.navigate(Route::Overview);
 }
 
+pub fn overview_prune_cache(app: &mut App) {
+    app.navigate(Route::Overview);
+    let reclaimable = app.docker.disk.map_or(0, |d| d.build_cache.reclaimable);
+    crate::pages::overview::ask_prune_build_cache(app, reclaimable);
+}
+
 /// Command palette open with recent items ready.
 pub fn palette(app: &mut App) {
     app.navigate(Route::Overview);
@@ -1388,6 +1394,11 @@ pub fn projects_discover_dialog(app: &mut App) {
             SHOP.into(),
         ],
     );
+}
+
+pub fn projects_export_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    app.ask_export_app_host(SHOP);
 }
 
 pub fn resources_graph(app: &mut App) {

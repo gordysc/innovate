@@ -85,6 +85,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let page = pages::view(app, &mut ui);
     let sidebar = sidebar(app, &mut ui);
     dialogs::confirm(app, &mut ui);
+    dialogs::export_telemetry(app, &mut ui);
     palette::view(app, &mut ui);
     toasts::view(app, &mut ui);
 

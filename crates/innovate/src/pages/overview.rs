@@ -2,7 +2,7 @@
 
 use innovate_core::aspire::{AppHostState, Condition, Resource, ResourceHealth, ToolStatus};
 use innovate_core::docker::{Container, ContainerState, DiskUsage, EngineEvent, EngineStatus, Health, StatsSample, Usage};
-use innovate_core::{AspireCommand, DockerCommand, format};
+use innovate_core::{AspireCommand, DockerCommand, OpId, format};
 use jiff::{SignedDuration, Timestamp};
 use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, natural_cmp};
@@ -12,8 +12,11 @@ use crate::icons;
 use crate::pages::{containers, images, logs, networks, resources, volumes};
 use crate::theme::{self, Tone};
 use crate::ui::chart::{self, Chart};
+use crate::ui::dialogs::Confirm;
 use crate::ui::widgets;
 use crate::ui::{PageView, Ui};
+
+pub const PRUNE_BUILD_CACHE_KEY: &str = "prune-build-cache";
 
 /// Navigation targets for pages whose `show` helpers are being built in parallel branches.
 /// Point each function at the real `pages::<module>::show` once those branches land.
@@ -92,6 +95,30 @@ pub struct State {
     conditions: ConditionCounts,
     /// Where the pointer is across either chart. Both show that moment.
     hover: Option<f32>,
+    prune_op: Option<OpId>,
+}
+
+pub fn ask_prune_build_cache(app: &mut App, reclaimable: u64) {
+    let confirm = Confirm::new(
+        "Prune build cache?",
+        format!("Removes unused build cache entries to free about {}. Future image builds may take longer.", format::bytes(reclaimable)),
+        "Prune build cache",
+        |s, _| {
+            let id = s.start(PRUNE_BUILD_CACHE_KEY, "Pruning build cache", |op| DockerCommand::PruneBuildCache { op });
+            s.pages.overview.prune_op = Some(id);
+        },
+    );
+    app.ask(confirm);
+}
+
+pub fn finished(app: &mut App, op: OpId, result: &Result<Option<String>, String>) -> bool {
+    if app.pages.overview.prune_op == Some(op) {
+        app.pages.overview.prune_op = None;
+        if result.is_ok() {
+            app.send(DockerCommand::MeasureDisk);
+        }
+    }
+    false
 }
 
 pub fn sync(app: &mut App) {
@@ -1002,9 +1029,11 @@ fn disk_card(app: &App, k: &Kit) -> El {
             .a11y_hidden()
     };
 
-    let rows = kinds
-        .into_iter()
-        .fold(col().w_full().gap(2.0), |list, (name, usage, colour, route)| list.child(disk_row(name, usage, colour, route, k)));
+    let pruning_cache = app.busy(PRUNE_BUILD_CACHE_KEY).is_some();
+    let rows = kinds.into_iter().fold(col().w_full().gap(2.0), |list, (name, usage, colour, route)| {
+        let prune = (route.is_none() && (usage.reclaimable > 0 || pruning_cache)).then_some(pruning_cache);
+        list.child(disk_row(name, usage, colour, route, prune, k))
+    });
 
     widgets::card(k)
         .w_full()
@@ -1026,7 +1055,7 @@ fn disk_kinds(disk: DiskUsage, k: &Kit) -> [(&'static str, Usage, Color, Option<
     ]
 }
 
-fn disk_row(name: &'static str, usage: Usage, colour: Color, route: Option<Route>, k: &Kit) -> El {
+fn disk_row(name: &'static str, usage: Usage, colour: Color, route: Option<Route>, prune: Option<bool>, k: &Kit) -> El {
     let counts = if usage.active > 0 {
         format!("{} · {} active", format::thousands(usage.count), format::thousands(usage.active))
     } else {
@@ -1037,14 +1066,33 @@ fn disk_row(name: &'static str, usage: Usage, colour: Color, route: Option<Route
     let mut line = row()
         .key(name)
         .w_full()
-        .h(30.0)
+        .min_h(30.0)
         .px(8.0)
         .gap(8.0)
         .center_y()
         .radius(k.radius.md)
         .child(el().size(8.0, 8.0).radius(2.0).fill(colour).a11y_hidden())
-        .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base))
-        .child(text(counts.clone()).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).min_w(0.0))
+        .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base));
+
+    if let Some(pruning) = prune {
+        let reclaimable = usage.reclaimable;
+        let btn = Button::new(if pruning { "Pruning…" } else { "Prune" })
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .disabled(pruning)
+            .leading_with(|c| icon(&icons::BROOM, 12.0).color(c))
+            .on_press(move |s: &mut App| ask_prune_build_cache(s, reclaimable))
+            .build(k)
+            .key("disk-prune-build-cache");
+        line = line
+            .child(text(counts.clone()).font(k.ty.small).color(k.c.text_muted).truncate().shrink().min_w(0.0))
+            .child(btn)
+            .child(el().grow(1.0).min_w(0.0));
+    } else {
+        line = line.child(text(counts.clone()).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).min_w(0.0));
+    }
+
+    line = line
         .child(row().w(68.0).justify_end().child(text(format::bytes(usage.size)).font(k.ty.mono).color(k.c.text_base)))
         .child(row().w(96.0).justify_end().child(text(reclaim).font(k.ty.small).color(k.c.text_muted)));
 
@@ -1247,5 +1295,45 @@ mod tests {
         assert_eq!(ev("image", "pull", "redis:8.2"), (Tone::Good, "Pulled image redis:8.2".into()));
         assert_eq!(ev("container", "die", "eager_hopper"), (Tone::Warn, "Container eager_hopper exited".into()));
         assert_eq!(ev("network", "create", "shop"), (Tone::Idle, "Created network shop".into()));
+    }
+
+    #[test]
+    fn pruning_build_cache_confirms_then_sends_prune_and_remeasures_disk() {
+        use std::sync::mpsc::channel;
+
+        let (tx, rx) = channel();
+        let mut app = demo::app(Backend::Channel(tx));
+        while rx.try_recv().is_ok() {}
+
+        ask_prune_build_cache(&mut app, 6_120_000_000);
+        assert!(rx.try_recv().is_err(), "confirmation must hold back the prune command");
+        let confirm = app.confirm.take().expect("confirm dialog opened");
+        assert_eq!(confirm.title, "Prune build cache?");
+        assert_eq!(confirm.verb, "Prune build cache");
+
+        (confirm.action)(&mut app, false);
+        let op_id = match rx.try_recv() {
+            Ok(innovate_core::Command::Docker(DockerCommand::PruneBuildCache { op })) => op.id,
+            other => panic!("expected PruneBuildCache, got {other:?}"),
+        };
+        assert!(app.busy(PRUNE_BUILD_CACHE_KEY).is_some());
+
+        app.apply(Event::OpFinished { op: op_id, result: Ok(Some("Freed 6.12 GB".into())) });
+        assert!(app.busy(PRUNE_BUILD_CACHE_KEY).is_none());
+        assert!(
+            rx.try_iter().any(|c| matches!(c, innovate_core::Command::Docker(DockerCommand::MeasureDisk))),
+            "disk usage must be measured again after pruning build cache"
+        );
+        assert_eq!(app.toasts.last().and_then(|t| t.notice.detail.as_deref()), Some("Freed 6.12 GB"));
+
+        // Failed prune does not trigger MeasureDisk.
+        app.settings.confirm_destructive = false;
+        ask_prune_build_cache(&mut app, 1_000);
+        let op_id = match rx.try_recv() {
+            Ok(innovate_core::Command::Docker(DockerCommand::PruneBuildCache { op })) => op.id,
+            other => panic!("expected PruneBuildCache, got {other:?}"),
+        };
+        app.apply(Event::OpFinished { op: op_id, result: Err("daemon busy".into()) });
+        assert!(rx.try_iter().all(|c| !matches!(c, innovate_core::Command::Docker(DockerCommand::MeasureDisk))));
     }
 }

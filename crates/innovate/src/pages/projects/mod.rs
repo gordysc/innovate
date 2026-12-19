@@ -9,7 +9,7 @@ use innovate_core::{AspireCommand, NoticeLevel, format};
 use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Badge, Button, ButtonVariant, Callout, ControlSize, Kit, Link};
 
-use crate::app::{App, Route};
+use crate::app::{App, Route, export_op_key};
 use crate::icons;
 use crate::theme;
 use crate::ui::dialogs::Confirm;
@@ -457,7 +457,7 @@ fn host_card(app: &App, host: &AppHost, k: &Kit) -> El {
         card = card.child(callout);
     }
 
-    card = card.child(secondary_actions(host, selected, tools_missing, k));
+    card = card.child(secondary_actions(app, host, selected, is_busy, tools_missing, k));
     card
 }
 
@@ -515,7 +515,7 @@ fn lifecycle_buttons(host: &AppHost, is_busy: bool, tools_missing: bool, k: &Kit
     group
 }
 
-fn secondary_actions(host: &AppHost, selected: bool, tools_missing: bool, k: &Kit) -> El {
+fn secondary_actions(app: &App, host: &AppHost, selected: bool, is_busy: bool, tools_missing: bool, k: &Kit) -> El {
     let mut left = row().gap(6.0).center_y().flex_wrap().grow(1.0).min_w(0.0);
 
     if selected {
@@ -550,6 +550,21 @@ fn secondary_actions(host: &AppHost, selected: bool, tools_missing: bool, k: &Ki
                 .on_press(move |s: &mut App, tx: &mut Tx| s.open_url(&url, tx))
                 .build(k)
                 .key("host-dashboard"),
+        );
+    }
+
+    if host.state == AppHostState::Running {
+        let exporting = app.busy(&export_op_key(&host.path)).is_some();
+        let export_path = host.path.clone();
+        left = left.child(
+            Button::new(if exporting { "Exporting…" } else { "Export telemetry…" })
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .disabled(is_busy || exporting || tools_missing)
+                .leading_with(|c| icon(&icons::DOWNLOAD, 13.0).color(c))
+                .on_press(move |s: &mut App| s.ask_export_app_host(&export_path))
+                .build(k)
+                .key("host-export-telemetry"),
         );
     }
 

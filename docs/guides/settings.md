@@ -15,10 +15,12 @@ Every change saves immediately to your platform's `settings.json` (see [Where se
 | Preference | Default | Effect |
 | --- | --- | --- |
 | **Appearance** | `System` | Follow your operating system theme, or stay in **Light** or **Dark** mode. |
-| **Confirm destructive actions** | On | Ask for confirmation before removing containers, images, volumes, networks, Compose stacks, AppHost list entries, or running destructive Aspire resource commands. Image and Volume **Prune…** dialogs still open so you can choose what scope to prune. |
+| **Confirm destructive actions** | On | Ask for confirmation before removing containers, images, volumes, networks, Compose stacks, AppHost list entries, pruning the build cache, or running destructive Aspire resource commands. Image and Volume **Prune…** dialogs still open so you can choose what scope to prune. |
 | **Wrap log lines** | Off | Wrap long lines in [Console](/guides/logs#console-output) and container logs instead of scrolling horizontally. |
 | **Show hidden Aspire resources** | Off | Include internal Aspire resources such as `aspire-dashboard` and rebuilders on [Resources](/guides/resources) and in the command palette. |
 | **Show anonymous volumes** | On | Show Docker's unnamed 64-character volumes on [Volumes](/guides/volumes-and-networks#volumes) and in the command palette. |
+
+Innovate also saves your window size to `settings.json` when you close the app and restores it on the next launch (clamped to the `860×520` minimum size). Demo mode (`--demo`) never reads or writes `settings.json`.
 
 ## Environment
 

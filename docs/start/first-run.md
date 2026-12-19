@@ -12,7 +12,7 @@ To add an existing AppHost project that is not running yet, open [AppHosts](/gui
 
 ## Where settings live
 
-Innovate saves preferences and remembered AppHost paths (up to 50) as JSON in your platform's configuration directory:
+Innovate saves preferences, the last window size, and remembered AppHost paths (up to 50) as JSON in your platform's configuration directory:
 
 | Platform | Settings file |
 | --- | --- |
