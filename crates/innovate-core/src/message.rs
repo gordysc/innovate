@@ -398,7 +398,7 @@ pub enum AspireCommand {
         path: String,
         /// The resource's [`Resource::name`].
         resource: String,
-        /// The command's [`ResourceCommand::name`].
+        /// The command's [`crate::aspire::ResourceCommand::name`].
         command: String,
     },
     /// Load one instrument's points for the last `seconds`, and keep them current until another
@@ -431,7 +431,7 @@ pub enum AspireCommand {
     NewProject {
         /// The operation to report progress and the outcome on.
         op: Op,
-        /// The [`Template::id`] to start from.
+        /// The [`crate::aspire::Template::id`] to start from.
         template: String,
         /// The new project's name.
         name: String,
