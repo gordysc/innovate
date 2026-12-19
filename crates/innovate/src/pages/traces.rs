@@ -334,7 +334,9 @@ pub fn sync(app: &mut App) {
         if let Some(trace) = open_trace.as_deref().and_then(|id| find_trace(traces, id)) {
             page.waterfall_rows = build_waterfall_rows(trace, &page.collapsed);
             let valid_open = page.open_span.as_deref().is_some_and(|sid| trace.spans.iter().any(|(s, _)| s.span_id == sid));
-            if !valid_open {
+            // New spans keep arriving, so an inspector the user closed stays closed.
+            let just_opened = page.waterfall_key.as_ref().is_none_or(|key| key.trace_id != wf_key.trace_id);
+            if !valid_open && (just_opened || page.open_span.is_some()) {
                 let first = trace.spans.first().map(|(s, _)| s.span_id.clone());
                 if let Some(id) = &first {
                     page.waterfall_table.select(id.clone());

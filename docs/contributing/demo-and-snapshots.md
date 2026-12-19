@@ -5,6 +5,7 @@ Every page in Innovate must look right with deterministic demo data. Rune's head
 ## Demo data and scenes
 
 - `crates/innovate/src/demo.rs` builds a complete simulated `App` (`demo::app(Backend::Null)`) containing Aspire AppHosts, resources, console output, structured logs, traces, metrics, Docker containers, Compose projects, images, volumes, networks, disk usage, and engine events.
+- `crates/innovate/src/demo/engine.rs` answers the demo window's commands by changing that state. Give it an answer for each new command, or the operation never finishes in the demo.
 - `crates/innovate/src/launch.rs` exports `SCENES`: a list of `(name, setup_fn)` pairs for every state worth checking—empty states, loading states, inspectors, modals, errors, and populated views.
 
 Whenever you add a new page, dialog, or notable visual state, add a scene to `SCENES` in `launch.rs`.

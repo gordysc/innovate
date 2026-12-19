@@ -1,6 +1,6 @@
 # Architecture
 
-Innovate is a Rust workspace of four crates with a strict boundary between rendering and IO. The desktop window never touches the network, filesystem, Docker socket, or child processes directly—aside from loading and saving `settings.json` and writing user-requested log exports. Backends never import or touch the UI.
+Innovate is a Rust workspace of four crates with a strict boundary between rendering and IO. The desktop window never touches the network, filesystem, Docker socket, or child processes directly—aside from loading and saving `settings.json`. Logs you save are written on a thread of their own. Backends never import or touch the UI.
 
 <CrateDiagram />
 
@@ -27,7 +27,7 @@ Keeping IO out of the UI crate gives Innovate three practical properties:
 
 In `crates/innovate/src/launch.rs`:
 
-1. If launched with `--demo` or in headless snapshot mode (`--snap` / `--tree`), Innovate skips the Tokio runtime and starts `App` with `demo::app(Backend::Null)`.
+1. With `--demo`, or in headless snapshot mode (`--snap` / `--tree`), Innovate skips the Tokio runtime and shows made-up data. Snapshots use `Backend::Null`. The demo window uses `Backend::Channel`, and `demo/engine.rs` answers each command as an engine would.
 2. In live mode, Innovate creates a 2-worker Tokio runtime, loads `settings.json`, creates an unbounded `mpsc` event channel, and spawns `innovate_docker::spawn` and `innovate_aspire::spawn`.
 3. A background loop reads from the event channel and drains every immediately available event into a single batch, applying the whole burst in one UI update (`handle.update(...)`) so high-volume streams cost one frame rather than one per event.
 4. A 1-second interval timer calls `App::tick(Timestamp::now())` to refresh relative timestamps and expire old toasts.

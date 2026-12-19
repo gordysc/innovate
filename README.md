@@ -18,10 +18,14 @@ you can follow a failing request from its trace, to its logs, to the container i
 small native app for Linux, macOS and Windows, written in Rust and drawn on the GPU with
 [Rune](https://github.com/anomalyco/rune). There's no browser inside it, no account and no telemetry.
 
-> [!NOTE]
-> Innovate is being built in the open and has no release yet. The window runs with made-up data
-> (`--demo`); the [Docker](https://github.com/gordysc/innovate/issues/1) and
-> [Aspire](https://github.com/gordysc/innovate/issues/2) backends are on their way.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/screenshots/overview-dark.webp">
+  <img src="docs/public/screenshots/overview-light.webp" alt="Innovate's Overview: problems first, then the running Aspire app, and Docker's CPU, memory and disk use">
+</picture>
+
+| Follow a request | See how it fits together |
+| --- | --- |
+| ![A trace's waterfall with one span open](docs/public/screenshots/trace-waterfall-dark.webp) | ![Aspire resources as a graph](docs/public/screenshots/resources-graph-dark.webp) |
 
 ## What it does
 
@@ -105,7 +109,7 @@ each AppHost already runs, and metrics from the database it keeps.
 Read the [documentation](https://gordysc.github.io/innovate/) for full guides, architecture notes,
 and troubleshooting.
 
-## Licence
+## License
 
 [MIT](LICENSE). Bundled fonts and icons are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Innovate isn't affiliated with Docker, Inc. or Microsoft.

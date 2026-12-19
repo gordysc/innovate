@@ -115,7 +115,11 @@ pub fn icon_button<M>(k: &Kit, glyph: &'static Icon, help: &str, act: impl rune:
 
 /// `body`, scrolling vertically with the kit's scroll bar, filling its parent.
 pub fn scroll(k: &Kit, key: &str, body: El) -> El {
-    ScrollBar::scroll_bar(col().key(key).w_full().h_full().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body), k)
+    // Centred, for a body that stops growing before a wide window does.
+    ScrollBar::scroll_bar(
+        col().key(key).w_full().h_full().min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false }).child(body),
+        k,
+    )
 }
 
 pub fn card(k: &Kit) -> El {
@@ -132,7 +136,10 @@ pub fn facts(k: &Kit, items: impl IntoIterator<Item = (&'static str, String)>) -
     items
         .into_iter()
         .filter(|(_, value)| !value.is_empty())
-        .fold(DescriptionList::new().label_width(116.0).row_gap(7.0).selectable(true), |list, (label, value)| list.item(label, value))
+        .fold(DescriptionList::new().label_width(116.0).row_gap(7.0), |list, (label, value)| {
+            // Paths and commands have words longer than the inspector is wide.
+            list.item_el(label, text(value).font(k.ty.text_small).color(k.c.text_base).wrap_anywhere().selectable(true).w_full().min_w(0.0))
+        })
         .build(k)
 }
 
