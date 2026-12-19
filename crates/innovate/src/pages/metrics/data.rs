@@ -378,7 +378,7 @@ impl Grid {
         let tz = TimeZone::system();
         (1..=self.len)
             .map(|b| self.origin + SignedDuration::from_secs_f64(self.step * b as f64))
-            .map(|end| end.to_zoned(tz.clone()).strftime("%H:%M:%S").to_string())
+            .map(|end| end.to_zoned_datetime(tz.clone()).strftime("%H:%M:%S").to_string())
             .collect()
     }
 
