@@ -132,7 +132,10 @@ pub fn facts(k: &Kit, items: impl IntoIterator<Item = (&'static str, String)>) -
     items
         .into_iter()
         .filter(|(_, value)| !value.is_empty())
-        .fold(DescriptionList::new().label_width(116.0).row_gap(7.0).selectable(true), |list, (label, value)| list.item(label, value))
+        .fold(DescriptionList::new().label_width(116.0).row_gap(7.0), |list, (label, value)| {
+            // Paths and commands have words longer than the inspector is wide.
+            list.item_el(label, text(value).font(k.ty.text_small).color(k.c.text_base).wrap_anywhere().selectable(true).w_full().min_w(0.0))
+        })
         .build(k)
 }
 

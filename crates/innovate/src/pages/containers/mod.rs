@@ -21,6 +21,7 @@ use rune_kit::{
 use self::dialogs::{RenameState, RunState};
 use crate::app::{App, Route, Watches};
 use crate::icons;
+use crate::pages::resources;
 use crate::theme;
 use crate::ui::dialogs::Confirm;
 use crate::ui::widgets::{self, Inspector};
@@ -865,9 +866,10 @@ fn row_menu(app: &App, ui: &mut Ui, table: El) -> El {
         }
         if let Some(resource) = app.aspire.resource_for_container(&c.id) {
             let name = if resource.display_name.is_empty() { resource.name.clone() } else { resource.display_name.clone() };
-            menu = menu.item(MenuItem::new(format!("Open {name} in Aspire")).icon(&icons::RESOURCES).on_select(|s: &mut App| {
+            let resource_name = resource.name.clone();
+            menu = menu.item(MenuItem::new(format!("Open {name} in Aspire")).icon(&icons::RESOURCES).on_select(move |s: &mut App| {
                 s.pages.containers.menu = None;
-                s.navigate(Route::Resources);
+                resources::show(s, &resource_name);
             }));
         }
         let id = c.id.clone();
@@ -938,6 +940,11 @@ fn stats(app: &App, c: &Container, k: &Kit) -> El {
     let chart = |key: &str, series: &[(&str, fn(&innovate_core::docker::StatsSample) -> f64)], show: fn(f64) -> String| {
         let mut chart =
             LineChart::new(key).label(key).labels(labels.clone()).height(96.0).max_x_labels(4).format(move |v| show(f64::from(v)));
+        // An idle container reads as a flat line at zero, not as an axis of fractions of a byte.
+        let peak = series.iter().flat_map(|(_, value)| history.iter().map(value)).fold(0.0, f64::max);
+        if key != "CPU" && peak < 1000.0 {
+            chart = chart.range(0.0, 1000.0);
+        }
         for (i, (name, value)) in series.iter().enumerate() {
             let points = history.iter().map(|s| value(s) as f32);
             chart = chart.series_colored(*name, points.collect::<Vec<_>>(), theme::tokens(k).series[i]);
@@ -955,7 +962,7 @@ fn stats(app: &App, c: &Container, k: &Kit) -> El {
         k,
         "container-stats",
         [
-            title("CPU", format::percent(latest.cpu_percent), chart("CPU", &[("CPU", |s| s.cpu_percent)], format::percent)),
+            title("CPU", format::percent(latest.cpu_percent), chart("CPU", &[("CPU", |s| s.cpu_percent)], format::percent_axis)),
             title(
                 "Memory",
                 format!("{} of {}", format::bytes(latest.memory), format::bytes(latest.memory_limit)),

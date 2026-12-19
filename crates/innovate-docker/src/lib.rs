@@ -22,7 +22,7 @@ use innovate_core::{DockerCommand, Event, EventSink, Op};
 use jiff::Timestamp;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
 
 use crate::connection::{Backoff, Connection};
@@ -328,6 +328,10 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
     let endpoint = conn.endpoint.clone();
     let conn_gen = state.scheduler.reset_connection();
 
+    // Operations, inspections and measurements. Dropped with the connection, which stops them: an
+    // operation then reports that it was interrupted.
+    let mut tasks = JoinSet::new();
+
     // Open the event stream BEFORE loading the first lists, anchored at the current second so
     // any change occurring while initial lists are fetched triggers a follow-up refresh.
     let event_since = Timestamp::now().as_second().max(0);
@@ -347,7 +351,7 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
 
     // Measure disk usage once after connect in the background so initial lists aren't delayed.
     let (disk_tx, mut disk_rx) = mpsc::unbounded_channel::<(u64, Result<DiskReport, String>)>();
-    trigger_disk_measure(&docker, conn_gen, &disk_tx, state);
+    trigger_disk_measure(&docker, conn_gen, &disk_tx, state, &mut tasks);
 
     let mut pending_refresh = RefreshSet::default();
     let mut refresh_timer: Option<Pin<Box<Sleep>>> = None;
@@ -365,7 +369,7 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                         }
                     }
                     DockerCommand::MeasureDisk => {
-                        trigger_disk_measure(&docker, conn_gen, &disk_tx, state);
+                        trigger_disk_measure(&docker, conn_gen, &disk_tx, state, &mut tasks);
                     }
                     DockerCommand::WatchStats(on) => {
                         state.stats.set_enabled(on, Some(&docker), &state.events);
@@ -379,7 +383,7 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                     DockerCommand::InspectContainer { id } => {
                         let d = docker.clone();
                         let sink = Arc::clone(&state.events);
-                        tokio::spawn(async move {
+                        tasks.spawn(async move {
                             match lists::fetch_container_details(&d, &id).await {
                                 Ok(details) => sink(Event::ContainerDetails(Box::new(details))),
                                 Err(err) => tracing::debug!(%id, %err, "inspect_container failed"),
@@ -389,16 +393,18 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                     DockerCommand::InspectImage { id } => {
                         let d = docker.clone();
                         let sink = Arc::clone(&state.events);
-                        tokio::spawn(async move {
+                        tasks.spawn(async move {
                             match lists::fetch_image_details(&d, &id).await {
                                 Ok(details) => sink(Event::ImageDetails(Box::new(details))),
                                 Err(err) => tracing::debug!(%id, %err, "inspect_image failed"),
                             }
                         });
                     }
-                    other => spawn_operation(other, docker.clone(), endpoint.clone(), Arc::clone(&state.events)),
+                    other => spawn_operation(other, docker.clone(), endpoint.clone(), Arc::clone(&state.events), &mut tasks),
                 }
             }
+
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
 
             outcome = refresh_rx.recv() => {
                 let Some(outcome) = outcome else { continue };
@@ -598,6 +604,7 @@ fn trigger_disk_measure(
     conn_gen: u64,
     disk_tx: &UnboundedSender<(u64, Result<DiskReport, String>)>,
     state: &mut BackendState,
+    tasks: &mut JoinSet<()>,
 ) {
     if state.disk_in_flight {
         return;
@@ -605,113 +612,113 @@ fn trigger_disk_measure(
     state.disk_in_flight = true;
     let docker = docker.clone();
     let tx = disk_tx.clone();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let res = lists::fetch_disk_usage(&docker).await.map_err(|e| e.to_string());
         let _ = tx.send((conn_gen, res));
     });
 }
 
-fn spawn_operation(cmd: DockerCommand, docker: Docker, endpoint: String, events: EventSink) {
+fn spawn_operation(cmd: DockerCommand, docker: Docker, endpoint: String, events: EventSink, tasks: &mut JoinSet<()>) {
     match cmd {
         DockerCommand::Start { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::start_container(docker, id, guard));
+            tasks.spawn(operations::start_container(docker, id, guard));
         }
         DockerCommand::Stop { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::stop_container(docker, id, guard));
+            tasks.spawn(operations::stop_container(docker, id, guard));
         }
         DockerCommand::Restart { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::restart_container(docker, id, guard));
+            tasks.spawn(operations::restart_container(docker, id, guard));
         }
         DockerCommand::Pause { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::pause_container(docker, id, guard));
+            tasks.spawn(operations::pause_container(docker, id, guard));
         }
         DockerCommand::Unpause { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::unpause_container(docker, id, guard));
+            tasks.spawn(operations::unpause_container(docker, id, guard));
         }
         DockerCommand::Kill { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::kill_container(docker, id, guard));
+            tasks.spawn(operations::kill_container(docker, id, guard));
         }
         DockerCommand::Rename { op, id, name } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::rename_container(docker, id, name, guard));
+            tasks.spawn(operations::rename_container(docker, id, name, guard));
         }
         DockerCommand::RemoveContainer { op, id, force, volumes } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::remove_container(docker, id, force, volumes, guard));
+            tasks.spawn(operations::remove_container(docker, id, force, volumes, guard));
         }
         DockerCommand::PruneContainers { op } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::prune_containers(docker, guard));
+            tasks.spawn(operations::prune_containers(docker, guard));
         }
         DockerCommand::Run { op, spec } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::run_container(docker, *spec, guard));
+            tasks.spawn(operations::run_container(docker, *spec, guard));
         }
         DockerCommand::Exec { op, id, command } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::exec_container(docker, id, command, guard));
+            tasks.spawn(operations::exec_container(docker, id, command, guard));
         }
         DockerCommand::Pull { op, reference } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::pull_image(docker, reference, guard));
+            tasks.spawn(operations::pull_image(docker, reference, guard));
         }
         DockerCommand::TagImage { op, id, reference } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::tag_image(docker, id, reference, guard));
+            tasks.spawn(operations::tag_image(docker, id, reference, guard));
         }
         DockerCommand::RemoveImage { op, id, force } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::remove_image(docker, id, force, guard));
+            tasks.spawn(operations::remove_image(docker, id, force, guard));
         }
         DockerCommand::PruneImages { op, all } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::prune_images(docker, all, guard));
+            tasks.spawn(operations::prune_images(docker, all, guard));
         }
         DockerCommand::CreateVolume { op, name, driver, labels } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::create_volume(docker, name, driver, labels, guard));
+            tasks.spawn(operations::create_volume(docker, name, driver, labels, guard));
         }
         DockerCommand::RemoveVolume { op, name, force } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::remove_volume(docker, name, force, guard));
+            tasks.spawn(operations::remove_volume(docker, name, force, guard));
         }
         DockerCommand::PruneVolumes { op, all } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::prune_volumes(docker, all, guard));
+            tasks.spawn(operations::prune_volumes(docker, all, guard));
         }
         DockerCommand::CreateNetwork { op, name, driver, subnet, internal, attachable } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::create_network(docker, name, driver, subnet, internal, attachable, guard));
+            tasks.spawn(operations::create_network(docker, name, driver, subnet, internal, attachable, guard));
         }
         DockerCommand::RemoveNetwork { op, id } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::remove_network(docker, id, guard));
+            tasks.spawn(operations::remove_network(docker, id, guard));
         }
         DockerCommand::Connect { op, network, container } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::connect_network(docker, network, container, guard));
+            tasks.spawn(operations::connect_network(docker, network, container, guard));
         }
         DockerCommand::Disconnect { op, network, container } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::disconnect_network(docker, network, container, guard));
+            tasks.spawn(operations::disconnect_network(docker, network, container, guard));
         }
         DockerCommand::PruneNetworks { op } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::prune_networks(docker, guard));
+            tasks.spawn(operations::prune_networks(docker, guard));
         }
         DockerCommand::PruneBuildCache { op } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(operations::prune_build_cache(docker, guard));
+            tasks.spawn(operations::prune_build_cache(docker, guard));
         }
         DockerCommand::Compose { op, project, config_files, working_dir, action } => {
             let guard = OpGuard::new(op.id, events);
-            tokio::spawn(compose::run_compose(project, config_files, working_dir, action, Some(endpoint), guard));
+            tasks.spawn(compose::run_compose(project, config_files, working_dir, action, Some(endpoint), guard));
         }
         DockerCommand::Refresh
         | DockerCommand::MeasureDisk

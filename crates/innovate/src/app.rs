@@ -5,6 +5,7 @@
 //! [`App::changed`] last; [`App::apply`], [`App::navigate`] and [`App::start`] do it themselves.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -15,9 +16,9 @@ use innovate_core::docker::{
 };
 use innovate_core::settings::{Appearance, Settings};
 use innovate_core::telemetry::{Instrument, InstrumentId, LogEntry, MetricData, Severity, Span, Trace};
-use innovate_core::{AspireCommand, Command, DockerCommand, Event, LogSource, Notice, NoticeLevel, Op, OpId};
+use innovate_core::{AspireCommand, Command, DockerCommand, Event, EventSink, LogSource, Notice, NoticeLevel, Op, OpId};
 use jiff::Timestamp;
-use rune::{ColorScheme, Tx};
+use rune::{ColorScheme, FileDialogOptions, Tx};
 use rune_kit::shell::PaneState;
 
 use crate::backend::Backend;
@@ -253,6 +254,8 @@ pub struct App {
     /// Where settings are saved. `None` saves nothing, for the demo and tests.
     pub settings_path: Option<PathBuf>,
     pub backend: Backend,
+    /// How background work reports back. `None` in snapshots and tests, which start none.
+    pub events: Option<EventSink>,
     pub route: Route,
     pub sidebar: PaneState,
     pub inspector: PaneState,
@@ -293,6 +296,7 @@ impl App {
             next_id: 1,
             settings,
             settings_path: None,
+            events: None,
             backend,
         };
         app.backend.send(Command::Aspire(AspireCommand::SetKnown(app.settings.app_hosts.clone())));
@@ -473,6 +477,29 @@ impl App {
     pub fn copy(&mut self, text: impl Into<String>, what: &str, tx: &mut Tx) {
         tx.copy(text);
         self.notify(NoticeLevel::Success, format!("Copied {what}"), None);
+    }
+
+    /// Asks where to save `text`, then writes it. `what` names it in messages, such as `container logs`.
+    pub fn save_log(&mut self, text: String, what: &'static str, file_name: String, tx: &mut Tx) {
+        let options = FileDialogOptions { title: format!("Save {what}"), file_name: Some(file_name), ..Default::default() }
+            .filter("Log files", &["log", "txt"]);
+        tx.save_file(options, move |s: &mut App, result, _| match result {
+            Ok(Some(path)) => s.write_file(path, text, what),
+            Ok(None) => {}
+            Err(error) => s.notify(NoticeLevel::Error, "Couldn't open the save dialog", Some(error.to_string())),
+        });
+    }
+
+    /// Writes on its own thread: the chosen folder may be a slow disk or a network share.
+    fn write_file(&mut self, path: PathBuf, text: String, what: &'static str) {
+        let Some(events) = self.events.clone() else { return };
+        std::thread::spawn(move || {
+            let (level, title, detail) = match fs::write(&path, text) {
+                Ok(()) => (NoticeLevel::Success, format!("Saved {what}"), path.display().to_string()),
+                Err(error) => (NoticeLevel::Error, format!("Couldn't save {what}"), format!("{}: {error}", path.display())),
+            };
+            events(Event::Notice(Notice { level, title, detail: Some(detail) }));
+        });
     }
 
     /// Opens a web address in the browser. Anything else is refused: addresses come from containers.

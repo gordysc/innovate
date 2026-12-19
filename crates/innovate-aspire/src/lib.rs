@@ -12,6 +12,7 @@ mod telemetry;
 mod tools;
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use innovate_core::aspire::ToolStatus;
 use innovate_core::telemetry::InstrumentId;
@@ -45,6 +46,38 @@ impl Drop for TaskGuard {
     }
 }
 
+/// Passes events on until it is closed or dropped. Aborting a task doesn't stop the poll it is in, so
+/// without this a stream from the last run could still add its lines after the next run's reset.
+struct Gate {
+    open: Arc<Mutex<bool>>,
+    sink: EventSink,
+}
+
+impl Gate {
+    fn new(events: EventSink) -> Self {
+        let open = Arc::new(Mutex::new(true));
+        let gate = open.clone();
+        let sink: EventSink = Arc::new(move |event| {
+            // Held while sending, so nothing is on its way once `close` returns.
+            let open = gate.lock().unwrap_or_else(PoisonError::into_inner);
+            if *open {
+                events(event);
+            }
+        });
+        Self { open, sink }
+    }
+
+    fn close(&self) {
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 /// Identity of one live AppHost run; changes when the AppHost restarts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RunKey {
@@ -58,6 +91,7 @@ struct Session {
     canonical: String,
     run: RunKey,
     metric_tx: watch::Sender<Option<(InstrumentId, u32)>>,
+    _gate: Gate,
     _tasks: Vec<TaskGuard>,
 }
 
@@ -74,6 +108,9 @@ impl Session {
         let (dashboard_tx, dashboard_rx) = watch::channel::<Option<DashboardInfo>>(None);
         let (metric_tx, metric_rx) = watch::channel(watched_metric);
 
+        let gate = Gate::new(events);
+        let events = gate.sink.clone();
+
         // Clear old records right away so a silent new run doesn't leave stale data visible.
         emit_run_reset(&events, &path);
 
@@ -87,7 +124,7 @@ impl Session {
 
         let metrics_task = TaskGuard(runtime.spawn(metrics::watch_metrics(path.clone(), dashboard_rx, metric_rx, events, None)));
 
-        Self { path, canonical, run, metric_tx, _tasks: vec![resources_task, console_task, telemetry_task, metrics_task] }
+        Self { path, canonical, run, metric_tx, _gate: gate, _tasks: vec![resources_task, console_task, telemetry_task, metrics_task] }
     }
 }
 
@@ -99,7 +136,7 @@ fn emit_run_reset(events: &EventSink, path: &str) {
 
 async fn supervise_telemetry(runtime: Handle, path: String, mut dashboard_rx: watch::Receiver<Option<DashboardInfo>>, events: EventSink) {
     let mut current_info: Option<DashboardInfo> = None;
-    let mut active_streams: Vec<TaskGuard> = Vec::new();
+    let mut active_streams: Option<(Gate, [TaskGuard; 2])> = None;
 
     loop {
         let info = dashboard_rx.borrow_and_update().clone();
@@ -109,16 +146,17 @@ async fn supervise_telemetry(runtime: Handle, path: String, mut dashboard_rx: wa
             });
             if changed {
                 let had_previous = current_info.is_some();
-                active_streams.clear();
+                drop(active_streams.take());
                 current_info = Some(info.clone());
                 if had_previous {
                     // Dashboard restarted within the session: clear stale logs and spans immediately.
                     events(Event::Logs { path: path.clone(), reset: true, entries: Vec::new() });
                     events(Event::Spans { path: path.clone(), reset: true, spans: Vec::new() });
                 }
-                let logs = TaskGuard(runtime.spawn(telemetry::watch_logs(path.clone(), info.clone(), events.clone(), false)));
-                let spans = TaskGuard(runtime.spawn(telemetry::watch_spans(path.clone(), info, events.clone(), false)));
-                active_streams = vec![logs, spans];
+                let gate = Gate::new(events.clone());
+                let logs = TaskGuard(runtime.spawn(telemetry::watch_logs(path.clone(), info.clone(), gate.sink.clone(), false)));
+                let spans = TaskGuard(runtime.spawn(telemetry::watch_spans(path.clone(), info, gate.sink.clone(), false)));
+                active_streams = Some((gate, [logs, spans]));
             }
         }
         if dashboard_rx.changed().await.is_err() {
@@ -604,7 +642,6 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use innovate_core::Op;
@@ -620,6 +657,18 @@ mod tests {
             cli_version: "13.6.0".into(),
             sdk_version: "11.0.101".into(),
         }
+    }
+
+    #[test]
+    fn a_dropped_gate_lets_nothing_more_through() {
+        let seen = Arc::new(Mutex::new(0));
+        let count = seen.clone();
+        let gate = Gate::new(Arc::new(move |_| *count.lock().expect("lock") += 1));
+        let late = gate.sink.clone();
+        late(Event::AppHosts(Vec::new()));
+        drop(gate);
+        late(Event::AppHosts(Vec::new()));
+        assert_eq!(*seen.lock().expect("lock"), 1);
     }
 
     #[tokio::test]

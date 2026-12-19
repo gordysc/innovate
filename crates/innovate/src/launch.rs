@@ -115,8 +115,11 @@ pub fn run() {
 
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     // Snapshots show the demo, so they look the same on every machine.
-    if rune::is_headless() || std::env::args().any(|a| a == "--demo") {
+    if rune::is_headless() {
         return rune::App::new(spec()).chrome(chrome).run();
+    }
+    if std::env::args().any(|a| a == "--demo") {
+        return demo::engine::run(chrome);
     }
 
     rune::set_app_id(APP_ID);
@@ -140,11 +143,12 @@ pub fn run() {
     let (events, mut waiting) = tokio::sync::mpsc::unbounded_channel::<Event>();
     let sink: EventSink = Arc::new(move |event| drop(events.send(event)));
     let docker = innovate_docker::spawn(runtime.handle(), Arc::clone(&sink));
-    let aspire = innovate_aspire::spawn(runtime.handle(), sink);
+    let aspire = innovate_aspire::spawn(runtime.handle(), Arc::clone(&sink));
 
     let app = spec().with_init(move || {
         let mut app = App::new(settings, Backend::Live { docker, aspire }, Timestamp::now());
         app.settings_path = path;
+        app.events = Some(sink);
         app
     });
     let handle: AppHandle<App> = app.handle();

@@ -7,6 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::app::{App, Route};
 use crate::icons;
+use crate::pages::resources;
 use crate::ui::widgets;
 
 pub fn view(app: &App, c: &Container, k: &Kit) -> El {
@@ -16,11 +17,12 @@ pub fn view(app: &App, c: &Container, k: &Kit) -> El {
 
     if let Some(resource) = app.aspire.resource_for_container(&c.id) {
         let name = if resource.display_name.is_empty() { resource.name.clone() } else { resource.display_name.clone() };
+        let resource_name = resource.name.clone();
         let open = Button::new("Open resource")
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
             .trailing_with(|ink| icon(&icons::ARROW_RIGHT, 13.0).color(ink))
-            .on_press(|s: &mut App| s.navigate(Route::Resources))
+            .on_press(move |s: &mut App| resources::show(s, &resource_name))
             .build(k)
             .key("open-aspire-resource");
         let banner = widgets::card(k).w_full().px(12.0).py(10.0).child(

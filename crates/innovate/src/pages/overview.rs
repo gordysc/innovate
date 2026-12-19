@@ -12,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, LineChart, Link, LinkVar
 
 use crate::app::{App, Docker, Route};
 use crate::icons;
-use crate::pages::containers;
+use crate::pages::{containers, images, logs, networks, resources, volumes};
 use crate::theme::{self, Tone};
 use crate::ui::widgets;
 use crate::ui::{PageView, Ui};
@@ -21,41 +21,10 @@ use crate::ui::{PageView, Ui};
 /// Point each function at the real `pages::<module>::show` once those branches land.
 pub mod jump {
     use crate::app::{App, Route};
-    use crate::pages::containers;
 
-    pub fn container(app: &mut App, id: &str, tab: containers::Tab) {
-        containers::show(app, id, tab);
-    }
-
-    /// TODO: call `pages::projects::show(app, path)` once available.
     pub fn app_host(app: &mut App, path: &str) {
         app.select_app_host(Some(path.to_owned()));
         app.navigate(Route::Projects);
-    }
-
-    /// TODO: call `pages::resources::show(app, name)` once available.
-    pub fn resource(app: &mut App, _name: &str) {
-        app.navigate(Route::Resources);
-    }
-
-    /// TODO: call `pages::logs::show_for_resource(app, resource)` once available.
-    pub fn logs_for_resource(app: &mut App, _resource: &str) {
-        app.navigate(Route::Logs);
-    }
-
-    /// TODO: call `pages::images::show(app, id)` once available.
-    pub fn image(app: &mut App, _id: &str) {
-        app.navigate(Route::Images);
-    }
-
-    /// TODO: call `pages::volumes::show(app, name)` once available.
-    pub fn volume(app: &mut App, _name: &str) {
-        app.navigate(Route::Volumes);
-    }
-
-    /// TODO: call `pages::networks::show(app, id)` once available.
-    pub fn network(app: &mut App, _id: &str) {
-        app.navigate(Route::Networks);
     }
 }
 
@@ -169,8 +138,12 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
         }
     }
 
-    let mut resources: Vec<&Resource> =
-        app.aspire.resources.iter().filter(|r| !r.hidden && matches!(r.condition(), Condition::Failed | Condition::Degraded)).collect();
+    let mut resources: Vec<&Resource> = app
+        .aspire
+        .resources
+        .iter()
+        .filter(|r| (app.settings.show_hidden_resources || !r.hidden) && matches!(r.condition(), Condition::Failed | Condition::Degraded))
+        .collect();
     resources.sort_by(|a, b| a.condition().cmp(&b.condition()).then_with(|| natural_cmp(&a.display_name, &b.display_name)));
     for r in resources {
         let tone = if r.condition() == Condition::Failed { Tone::Bad } else { Tone::Warn };
@@ -218,7 +191,8 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
     // Group identical error log messages per resource, keeping the newest timestamp.
     let mut log_groups: Vec<(String, String, usize, Timestamp)> = Vec::new();
     let recent = |at: Timestamp| app.now.duration_since(at) <= RECENT_ERRORS;
-    for entry in app.aspire.logs.iter().rev().filter(|l| l.severity >= Severity::Error && recent(l.at)) {
+    // Newest first, so an idle page stops at the first old entry instead of reading them all every second.
+    for entry in app.aspire.logs.iter().rev().take_while(|l| recent(l.at)).filter(|l| l.severity >= Severity::Error) {
         if let Some(group) = log_groups.iter_mut().find(|(res, msg, _, _)| res == &entry.resource && msg == &entry.message) {
             group.2 += 1;
         } else if log_groups.len() < 5 {
@@ -636,9 +610,9 @@ fn problem_row(problem: &Problem, now: Timestamp, k: &Kit) -> El {
 fn open_problem(app: &mut App, target: &ProblemTarget) {
     match target {
         ProblemTarget::AppHost(path) => jump::app_host(app, path),
-        ProblemTarget::Resource(name) => jump::resource(app, name),
-        ProblemTarget::Container(id) => jump::container(app, id, containers::Tab::Details),
-        ProblemTarget::Logs(resource) => jump::logs_for_resource(app, resource),
+        ProblemTarget::Resource(name) => resources::show(app, name),
+        ProblemTarget::Container(id) => containers::show(app, id, containers::Tab::Details),
+        ProblemTarget::Logs(resource) => logs::show_for_resource(app, resource),
     }
 }
 
@@ -938,7 +912,7 @@ fn docker_compute_card(app: &App, k: &Kit, room: f32) -> El {
             .series_colored("CPU", stats.cpu.clone(), theme::tokens(k).docker)
             .height(92.0)
             .max_x_labels(4)
-            .format(|v| format::percent(f64::from(v)))
+            .format(|v| format::percent_axis(f64::from(v)))
             .hovered(page.cpu_hover)
             .on_hover(|s: &mut App, i| s.pages.overview.cpu_hover = i)
             .build(k);
@@ -1005,7 +979,7 @@ fn busiest_card(app: &App, k: &Kit) -> El {
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label(format!("{} CPU {} memory {}", item.name, format::percent(item.cpu_percent), format::bytes(item.memory)))
-                .on_press(move |s: &mut App| jump::container(s, &id, containers::Tab::Stats))
+                .on_press(move |s: &mut App| containers::show(s, &id, containers::Tab::Stats))
                 .child(widgets::dot(k, item.tone))
                 .child(text(item.name.clone()).font(k.ty.text_small_medium).color(k.c.text_base).truncate().grow(1.0).min_w(0.0))
                 .child(spark)
@@ -1195,10 +1169,10 @@ fn event_target(app: &App, event: &EngineEvent) -> Option<EventTarget> {
 
 fn open_event(app: &mut App, target: &EventTarget) {
     match target {
-        EventTarget::Container(id) => jump::container(app, id, containers::Tab::Details),
-        EventTarget::Image(id) => jump::image(app, id),
-        EventTarget::Volume(name) => jump::volume(app, name),
-        EventTarget::Network(id) => jump::network(app, id),
+        EventTarget::Container(id) => containers::show(app, id, containers::Tab::Details),
+        EventTarget::Image(id) => images::show(app, id),
+        EventTarget::Volume(name) => volumes::show(app, name),
+        EventTarget::Network(id) => networks::show(app, id),
     }
 }
 

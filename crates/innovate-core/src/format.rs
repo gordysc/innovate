@@ -34,6 +34,11 @@ pub fn percent(p: f64) -> String {
     if p >= 100.0 { format!("{p:.0}%") } else { format!("{p:.1}%") }
 }
 
+/// [`percent`] with enough digits that small values next to each other on an axis differ.
+pub fn percent_axis(p: f64) -> String {
+    if p > 0.0 && p < 1.0 { format!("{p:.2}%") } else { percent(p) }
+}
+
 /// A span or request's duration: `850 µs`, `12.4 ms`, `1.25 s`, `2m 05s`.
 pub fn duration(d: SignedDuration) -> String {
     let us = d.as_micros().max(0) as f64;
