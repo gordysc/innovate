@@ -92,6 +92,16 @@ pub async fn run_compose(
     guard.finish(res);
 }
 
+/// Configures the child `docker compose` process to talk to the exact engine Innovate connected to.
+///
+/// Clears `DOCKER_CONTEXT` whenever `DOCKER_HOST` is set so an inherited context cannot override
+/// the selected endpoint.
+fn configure_engine_env(cmd: &mut tokio::process::Command, endpoint: Option<&str>) {
+    if let Some(ep) = endpoint.filter(|s| !s.is_empty()) {
+        cmd.env_remove("DOCKER_CONTEXT").env("DOCKER_HOST", ep);
+    }
+}
+
 async fn run_compose_inner(
     project: &str,
     config_files: &[String],
@@ -104,11 +114,7 @@ async fn run_compose_inner(
 
     let mut cmd = process::command("docker");
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    // Point `docker compose` at the exact engine Innovate connected to.
-    if let Some(ep) = endpoint.filter(|s| !s.is_empty()) {
-        cmd.env("DOCKER_HOST", ep);
-    }
+    configure_engine_env(&mut cmd, endpoint);
 
     let mut child = cmd.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
@@ -211,5 +217,20 @@ mod tests {
         let files = vec!["/gone/compose.yml".into()];
         let err = build_compose_args("blog", &files, "/gone", ComposeAction::Up, |_| false, |_| false).expect_err("up needs compose files");
         assert!(err.contains("/gone/compose.yml"));
+    }
+
+    #[test]
+    fn engine_env_clears_docker_context_when_setting_docker_host() {
+        use std::ffi::OsStr;
+
+        let mut cmd = tokio::process::Command::new("docker");
+        configure_engine_env(&mut cmd, Some("unix:///var/run/docker.sock"));
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = cmd.as_std().get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("DOCKER_HOST"), Some(OsStr::new("unix:///var/run/docker.sock")))));
+        assert!(envs.contains(&(OsStr::new("DOCKER_CONTEXT"), None)));
+
+        let mut untouched = tokio::process::Command::new("docker");
+        configure_engine_env(&mut untouched, None);
+        assert_eq!(untouched.as_std().get_envs().count(), 0);
     }
 }

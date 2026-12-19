@@ -6,15 +6,16 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::container::LogOutput;
+use bollard::errors::Error as BollardError;
 use bollard::models::{ContainerCpuStats, ContainerStatsResponse};
 use bollard::query_parameters::{LogsOptionsBuilder, StatsOptionsBuilder};
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use innovate_core::docker::StatsSample;
 use innovate_core::{Event, EventSink, LogLine, LogSource};
 use jiff::Timestamp;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-use tokio::time::{Interval, MissedTickBehavior, interval};
+use tokio::time::{Interval, MissedTickBehavior, interval, sleep};
 
 use crate::lists::parse_timestamp;
 
@@ -22,6 +23,40 @@ const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 const LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const LOG_TAIL_LINES: &str = "2000";
 const MAX_LINE_BYTES: usize = 256 * 1024;
+const STREAM_RETRY_INITIAL: Duration = Duration::from_millis(500);
+const STREAM_RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// Capped exponential backoff for retrying failed stats/log stream requests.
+#[derive(Clone, Copy, Debug)]
+struct StreamBackoff {
+    initial: Duration,
+    max: Duration,
+    current: Duration,
+}
+
+impl StreamBackoff {
+    fn new() -> Self {
+        Self::with_bounds(STREAM_RETRY_INITIAL, STREAM_RETRY_MAX)
+    }
+
+    fn with_bounds(initial: Duration, max: Duration) -> Self {
+        Self { initial, max, current: initial }
+    }
+
+    fn next_delay(&mut self) -> Duration {
+        let delay = self.current;
+        self.current = self.current.saturating_mul(2).min(self.max);
+        delay
+    }
+
+    fn reset(&mut self) {
+        self.current = self.initial;
+    }
+}
+
+fn is_not_found(err: &BollardError) -> bool {
+    matches!(err, BollardError::DockerResponseServerError { status_code: 404, .. })
+}
 
 // ---------------------------------------------------------------------------
 // Stats streaming
@@ -304,27 +339,55 @@ impl StatsManager {
         let latest = Arc::clone(&self.latest);
         let key = id.clone();
         let handle = tokio::spawn(async move {
-            let opts = StatsOptionsBuilder::new().stream(true).one_shot(false).build();
-            let mut stream = docker.stats(&id, Some(opts));
-            let mut calc = StatsCalculator::new();
-            while let Some(item) = stream.next().await {
-                match item {
-                    Ok(frame) => {
-                        let sample = calc.push(&frame);
-                        if let Ok(mut guard) = latest.lock() {
-                            guard.insert(id.clone(), sample);
-                        }
-                    }
-                    Err(err) => {
-                        tracing::debug!(container = %id, %err, "stats stream ended");
-                        break;
-                    }
-                }
-            }
+            let id_for_open = id.clone();
+            run_stats_loop(&id, latest, StreamBackoff::new(), move || {
+                let opts = StatsOptionsBuilder::new().stream(true).one_shot(false).build();
+                docker.stats(&id_for_open, Some(opts))
+            })
+            .await;
         });
         if let Some(old) = self.tasks.insert(key, handle) {
             old.abort();
         }
+    }
+}
+
+async fn run_stats_loop<F, S>(id: &str, latest: Arc<Mutex<HashMap<String, StatsSample>>>, mut backoff: StreamBackoff, mut open_stream: F)
+where
+    F: FnMut() -> S,
+    S: Stream<Item = Result<ContainerStatsResponse, BollardError>> + Unpin,
+{
+    loop {
+        let mut stream = open_stream();
+        let mut calc = StatsCalculator::new();
+        let mut retry = false;
+
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(frame) => {
+                    backoff.reset();
+                    let sample = calc.push(&frame);
+                    if let Ok(mut guard) = latest.lock() {
+                        guard.insert(id.to_owned(), sample);
+                    }
+                }
+                Err(err) => {
+                    if is_not_found(&err) {
+                        tracing::debug!(container = %id, "stats stream container removed");
+                        return;
+                    }
+                    tracing::debug!(container = %id, %err, "stats stream failed; retrying");
+                    retry = true;
+                    break;
+                }
+            }
+        }
+
+        // Clean EOF means the container stopped; sync_running will spawn a fresh task if it starts again.
+        if !retry {
+            return;
+        }
+        sleep(backoff.next_delay()).await;
     }
 }
 
@@ -539,78 +602,100 @@ impl Drop for LogManager {
 
 fn spawn_log_task(docker: Docker, id: String, restart_notify: Arc<Notify>, events: EventSink) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut cursor = LogCursor::new();
-        let mut needs_reset = true;
-        let mut since_next: Option<i32> = None;
-
-        loop {
+        let id_for_open = id.clone();
+        run_log_loop(id, restart_notify, events, LOG_FLUSH_INTERVAL, StreamBackoff::new(), move |since| {
             let mut opts_builder = LogsOptionsBuilder::new().follow(true).stdout(true).stderr(true).timestamps(true);
-
-            if let Some(since) = since_next {
+            if let Some(since) = since {
                 opts_builder = opts_builder.since(since).tail("all");
             } else {
                 opts_builder = opts_builder.tail(LOG_TAIL_LINES);
             }
+            docker.logs(&id_for_open, Some(opts_builder.build()))
+        })
+        .await;
+    })
+}
 
-            let mut stream = docker.logs(&id, Some(opts_builder.build()));
-            let mut splitter = LogSplitter::new();
-            let mut parsed = Vec::new();
-            let mut pending: Vec<LogLine> = Vec::new();
-            let mut flush_tick = interval(LOG_FLUSH_INTERVAL);
-            flush_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-            flush_tick.tick().await;
-            let mut last_flush = tokio::time::Instant::now();
+async fn run_log_loop<F, S>(
+    id: String,
+    restart_notify: Arc<Notify>,
+    events: EventSink,
+    flush_interval: Duration,
+    mut backoff: StreamBackoff,
+    mut open_stream: F,
+) where
+    F: FnMut(Option<i32>) -> S,
+    S: Stream<Item = Result<LogOutput, BollardError>> + Unpin,
+{
+    let mut cursor = LogCursor::new();
+    let mut needs_reset = true;
+    let mut since_next: Option<i32> = None;
 
-            loop {
-                tokio::select! {
-                    item = stream.next() => {
-                        match item {
-                            Some(Ok(chunk)) => {
-                                let (bytes, stderr) = match chunk {
-                                    LogOutput::StdErr { message } => (message, true),
-                                    LogOutput::StdOut { message } | LogOutput::Console { message } => (message, false),
-                                    LogOutput::StdIn { .. } => continue,
-                                };
-                                parsed.clear();
-                                splitter.push(&bytes, stderr, &mut parsed);
-                                for line in parsed.drain(..) {
-                                    if cursor.accept(&line) {
-                                        pending.push(line);
-                                    }
-                                }
-                                if !pending.is_empty() && last_flush.elapsed() >= LOG_FLUSH_INTERVAL {
-                                    let lines = std::mem::take(&mut pending);
-                                    let reset = std::mem::replace(&mut needs_reset, false);
-                                    last_flush = tokio::time::Instant::now();
-                                    events(Event::ConsoleLines {
-                                        source: LogSource::Container(id.clone()),
-                                        reset,
-                                        lines,
-                                    });
+    loop {
+        let mut stream = open_stream(since_next);
+        let mut splitter = LogSplitter::new();
+        let mut parsed = Vec::new();
+        let mut pending: Vec<LogLine> = Vec::new();
+        let mut flush_tick = interval(flush_interval);
+        flush_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        flush_tick.tick().await;
+        let mut last_flush = tokio::time::Instant::now();
+        let mut ended_with_error: Option<BollardError> = None;
+
+        loop {
+            tokio::select! {
+                item = stream.next() => {
+                    match item {
+                        Some(Ok(chunk)) => {
+                            backoff.reset();
+                            let (bytes, stderr) = match chunk {
+                                LogOutput::StdErr { message } => (message, true),
+                                LogOutput::StdOut { message } | LogOutput::Console { message } => (message, false),
+                                LogOutput::StdIn { .. } => continue,
+                            };
+                            parsed.clear();
+                            splitter.push(&bytes, stderr, &mut parsed);
+                            for line in parsed.drain(..) {
+                                if cursor.accept(&line) {
+                                    pending.push(line);
                                 }
                             }
-                            Some(Err(err)) => {
-                                tracing::debug!(container = %id, %err, "container log stream ended with error");
-                                break;
+                            if !pending.is_empty() && last_flush.elapsed() >= flush_interval {
+                                let lines = std::mem::take(&mut pending);
+                                let reset = std::mem::replace(&mut needs_reset, false);
+                                last_flush = tokio::time::Instant::now();
+                                events(Event::ConsoleLines {
+                                    source: LogSource::Container(id.clone()),
+                                    reset,
+                                    lines,
+                                });
                             }
-                            None => break,
                         }
+                        Some(Err(err)) => {
+                            tracing::debug!(container = %id, %err, "container log stream ended with error");
+                            ended_with_error = Some(err);
+                            break;
+                        }
+                        None => break,
                     }
-                    _ = flush_tick.tick() => {
-                        if !pending.is_empty() || needs_reset {
-                            let lines = std::mem::take(&mut pending);
-                            let reset = std::mem::replace(&mut needs_reset, false);
-                            last_flush = tokio::time::Instant::now();
-                            events(Event::ConsoleLines {
-                                source: LogSource::Container(id.clone()),
-                                reset,
-                                lines,
-                            });
-                        }
+                }
+                _ = flush_tick.tick() => {
+                    if !pending.is_empty() || needs_reset {
+                        let lines = std::mem::take(&mut pending);
+                        let reset = std::mem::replace(&mut needs_reset, false);
+                        last_flush = tokio::time::Instant::now();
+                        events(Event::ConsoleLines {
+                            source: LogSource::Container(id.clone()),
+                            reset,
+                            lines,
+                        });
                     }
                 }
             }
+        }
 
+        // Only flush partial trailing bytes on clean EOF so an error mid-chunk cannot emit a fragment.
+        if ended_with_error.is_none() {
             parsed.clear();
             splitter.flush_eof(&mut parsed);
             for line in parsed.drain(..) {
@@ -618,16 +703,32 @@ fn spawn_log_task(docker: Docker, id: String, restart_notify: Arc<Notify>, event
                     pending.push(line);
                 }
             }
-            if !pending.is_empty() || needs_reset {
-                let reset = std::mem::replace(&mut needs_reset, false);
-                events(Event::ConsoleLines { source: LogSource::Container(id.clone()), reset, lines: pending });
-            }
-
-            // Wait until the container starts or restarts before reopening the log stream.
-            since_next = cursor.prepare_reconnect();
-            restart_notify.notified().await;
         }
-    })
+        if !pending.is_empty() || (ended_with_error.is_none() && needs_reset) {
+            let reset = std::mem::replace(&mut needs_reset, false);
+            events(Event::ConsoleLines { source: LogSource::Container(id.clone()), reset, lines: pending });
+        }
+
+        // Snapshot cursor before waiting so neither retries nor restarts repeat already-sent lines.
+        since_next = cursor.prepare_reconnect();
+
+        match ended_with_error {
+            None => {
+                // Container stopped normally; wait for a start/restart event before reconnecting.
+                backoff.reset();
+                restart_notify.notified().await;
+            }
+            Some(err) if is_not_found(&err) => return,
+            Some(_) => {
+                // Transient error while watch is active: back off, or wake early on container restart.
+                let delay = backoff.next_delay();
+                tokio::select! {
+                    () = sleep(delay) => {}
+                    () = restart_notify.notified() => backoff.reset(),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -806,5 +907,154 @@ mod tests {
         assert!(cursor.accept(&l3));
         assert!(cursor.accept(&l4_err));
         assert!(cursor.accept(&l4_out));
+    }
+
+    #[test]
+    fn stream_backoff_doubles_caps_and_resets() {
+        let mut b = StreamBackoff::with_bounds(Duration::from_millis(500), Duration::from_secs(3));
+        assert_eq!(b.next_delay(), Duration::from_millis(500));
+        assert_eq!(b.next_delay(), Duration::from_secs(1));
+        assert_eq!(b.next_delay(), Duration::from_secs(2));
+        assert_eq!(b.next_delay(), Duration::from_secs(3));
+        assert_eq!(b.next_delay(), Duration::from_secs(3));
+        b.reset();
+        assert_eq!(b.next_delay(), Duration::from_millis(500));
+    }
+
+    #[tokio::test]
+    async fn log_stream_retries_transient_error_without_repeating_lines() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use bytes::Bytes;
+        use futures_util::stream;
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen_since = Arc::new(Mutex::new(Vec::<Option<i32>>::new()));
+        let emitted = Arc::new(Mutex::new(Vec::<LogLine>::new()));
+        let notify = Arc::new(Notify::new());
+
+        let emitted_sink = Arc::clone(&emitted);
+        let sink: EventSink = Arc::new(move |ev| {
+            if let Event::ConsoleLines { lines, .. } = ev {
+                emitted_sink.lock().expect("lock").extend(lines);
+            }
+        });
+
+        let attempts_f = Arc::clone(&attempts);
+        let since_f = Arc::clone(&seen_since);
+        let handle = tokio::spawn(run_log_loop(
+            "c1".into(),
+            Arc::clone(&notify),
+            sink,
+            Duration::from_millis(5),
+            StreamBackoff::with_bounds(Duration::from_millis(10), Duration::from_millis(40)),
+            move |since| {
+                since_f.lock().expect("lock").push(since);
+                let n = attempts_f.fetch_add(1, Ordering::SeqCst);
+                let items: Vec<Result<LogOutput, BollardError>> = match n {
+                    0 => vec![
+                        Ok(LogOutput::StdOut { message: Bytes::from_static(b"2026-12-19T17:00:05.100000000Z line-1\n") }),
+                        Err(BollardError::RequestTimeoutError),
+                    ],
+                    1 => vec![Err(BollardError::RequestTimeoutError)],
+                    // Docker replays line-1 for since=floor(ts), then delivers line-2 and stops cleanly
+                    2 => vec![
+                        Ok(LogOutput::StdOut { message: Bytes::from_static(b"2026-12-19T17:00:05.100000000Z line-1\n") }),
+                        Ok(LogOutput::StdOut { message: Bytes::from_static(b"2026-12-19T17:00:05.200000000Z line-2\n") }),
+                    ],
+                    _ => Vec::new(),
+                };
+                stream::iter(items)
+            },
+        ));
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if emitted.lock().expect("lock").len() >= 2 {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for retried log lines");
+            sleep(Duration::from_millis(10)).await;
+        }
+        // Normal EOF after attempt 2 must pause waiting for restart, not keep retrying
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        // Sending a restart notification wakes it for attempt 3
+        notify.notify_one();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while attempts.load(Ordering::SeqCst) < 4 {
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for restart reconnect");
+            sleep(Duration::from_millis(10)).await;
+        }
+
+        handle.abort();
+        let _ = handle.await;
+
+        let texts: Vec<String> = emitted.lock().expect("lock").iter().map(|l| l.text.clone()).collect();
+        assert_eq!(texts, vec!["line-1", "line-2"]);
+        let sinces = seen_since.lock().expect("lock");
+        assert_eq!(sinces[0], None);
+        assert!(sinces[1].is_some());
+        assert_eq!(sinces[1], sinces[2]);
+    }
+
+    #[tokio::test]
+    async fn cancelling_log_watch_ends_retry_sleep_immediately() {
+        use futures_util::stream;
+
+        let notify = Arc::new(Notify::new());
+        let sink: EventSink = Arc::new(|_| {});
+        let handle = tokio::spawn(run_log_loop(
+            "c-cancel".into(),
+            notify,
+            sink,
+            Duration::from_millis(10),
+            StreamBackoff::with_bounds(Duration::from_secs(30), Duration::from_secs(30)),
+            |_| stream::iter(vec![Err(BollardError::RequestTimeoutError)]),
+        ));
+
+        // Let the task hit the error and enter the 30s retry sleep
+        sleep(Duration::from_millis(20)).await;
+        let started = tokio::time::Instant::now();
+        handle.abort();
+        let _ = handle.await;
+        assert!(started.elapsed() < Duration::from_millis(200), "abort must cancel retry sleep immediately");
+    }
+
+    #[tokio::test]
+    async fn stats_stream_retries_transient_error_and_recovers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures_util::stream;
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let latest = Arc::new(Mutex::new(HashMap::new()));
+        let attempts_f = Arc::clone(&attempts);
+        let latest_f = Arc::clone(&latest);
+
+        let handle = tokio::spawn(async move {
+            run_stats_loop(
+                "c-stats",
+                latest_f,
+                StreamBackoff::with_bounds(Duration::from_millis(10), Duration::from_millis(40)),
+                move || {
+                    let n = attempts_f.fetch_add(1, Ordering::SeqCst);
+                    let items: Vec<Result<ContainerStatsResponse, BollardError>> = match n {
+                        0 => vec![Err(BollardError::RequestTimeoutError)],
+                        _ => vec![Ok(ContainerStatsResponse {
+                            pids_stats: Some(ContainerPidsStats { current: Some(9), ..Default::default() }),
+                            ..Default::default()
+                        })],
+                    };
+                    stream::iter(items)
+                },
+            )
+            .await;
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), handle).await.expect("stats task finishes on EOF").expect("join");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(latest.lock().expect("lock").get("c-stats").map(|s| s.pids), Some(9));
     }
 }

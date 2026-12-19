@@ -389,6 +389,12 @@ pub async fn run_container(docker: Docker, spec: RunSpec, guard: OpGuard) {
     guard.finish(res);
 }
 
+/// Removal options for a container that failed to start: force removal and delete anonymous
+/// volumes created with it while leaving named volumes intact.
+fn failed_run_remove_options() -> bollard::query_parameters::RemoveContainerOptions {
+    RemoveContainerOptionsBuilder::new().force(true).v(true).build()
+}
+
 async fn run_container_inner(docker: &Docker, spec: &RunSpec, guard: &OpGuard) -> Result<Option<String>, String> {
     if spec.image.trim().is_empty() {
         return Err("Specify an image to run.".to_owned());
@@ -410,8 +416,8 @@ async fn run_container_inner(docker: &Docker, spec: &RunSpec, guard: &OpGuard) -
 
     guard.progress(None, "Starting container");
     if let Err(err) = docker.start_container(&created.id, None::<StartContainerOptions>).await {
-        // Clean up the newly created container so failed runs never leave orphans behind.
-        let rm_opts = RemoveContainerOptionsBuilder::new().force(true).build();
+        // Clean up the newly created container and its anonymous volumes so failed runs leave no orphans.
+        let rm_opts = failed_run_remove_options();
         if let Err(rm_err) = docker.remove_container(&created.id, Some(rm_opts)).await {
             tracing::warn!(id = %created.id, %rm_err, "failed to clean up container after start error");
         }
@@ -717,5 +723,12 @@ mod tests {
         assert_eq!(format_prune_summary(2, "container", 1_500_000), "Removed 2 containers, freed 1.50 MB");
         assert_eq!(format_prune_summary(0, "cache entry", 2_000_000_000), "Freed 2.00 GB");
         assert_eq!(format_prune_summary(1, "network", 0), "Removed 1 network");
+    }
+
+    #[test]
+    fn failed_run_cleanup_removes_anonymous_volumes() {
+        let opts = failed_run_remove_options();
+        assert!(opts.force);
+        assert!(opts.v);
     }
 }

@@ -15,14 +15,15 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::models::EventMessage;
-use bollard::query_parameters::EventsOptions;
+use bollard::query_parameters::EventsOptionsBuilder;
 use futures_util::StreamExt;
-use innovate_core::docker::{Container, ContainerState, EngineStatus, Image, Volume};
+use innovate_core::docker::{Container, ContainerState, EngineStatus, Image, Network, Volume};
 use innovate_core::{DockerCommand, Event, EventSink, Op};
+use jiff::Timestamp;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, Sleep, sleep, sleep_until};
+use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
 
 use crate::connection::{Backoff, Connection};
 use crate::lists::{DiskReport, RefreshSet};
@@ -30,6 +31,7 @@ use crate::operations::OpGuard;
 use crate::streams::{LogManager, StatsManager};
 
 const EVENT_COALESCE: Duration = Duration::from_millis(150);
+const PING_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Starts the Docker backend on `runtime`. It runs until the returned sender is dropped.
 pub fn spawn(runtime: &Handle, events: EventSink) -> UnboundedSender<DockerCommand> {
@@ -38,10 +40,149 @@ pub fn spawn(runtime: &Handle, events: EventSink) -> UnboundedSender<DockerComma
     tx
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ListKind {
+    Containers,
+    Images,
+    Volumes,
+    Networks,
+}
+
+impl ListKind {
+    const ALL: [Self; 4] = [Self::Containers, Self::Images, Self::Volumes, Self::Networks];
+
+    fn index(self) -> usize {
+        match self {
+            Self::Containers => 0,
+            Self::Images => 1,
+            Self::Volumes => 2,
+            Self::Networks => 3,
+        }
+    }
+
+    fn selected(self, mask: RefreshSet) -> bool {
+        match self {
+            Self::Containers => mask.containers,
+            Self::Images => mask.images,
+            Self::Volumes => mask.volumes,
+            Self::Networks => mask.networks,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SlotState {
+    in_flight: Option<u64>,
+    queued: bool,
+    applied_gen: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Completion {
+    accept: bool,
+    next_gen: Option<u64>,
+}
+
+/// Coalesces non-blocking list refreshes: at most one in flight plus one queued per list,
+/// monotonic per-list generations so stale results never overwrite newer ones, and connection
+/// generations so results from a prior connection are dropped.
+#[derive(Debug)]
+struct RefreshScheduler {
+    conn_gen: u64,
+    next_gen: u64,
+    slots: [SlotState; 4],
+}
+
+impl RefreshScheduler {
+    fn new() -> Self {
+        Self { conn_gen: 0, next_gen: 1, slots: [SlotState::default(); 4] }
+    }
+
+    fn conn_gen(&self) -> u64 {
+        self.conn_gen
+    }
+
+    fn reset_connection(&mut self) -> u64 {
+        self.conn_gen += 1;
+        self.slots = [SlotState::default(); 4];
+        self.conn_gen
+    }
+
+    fn alloc_seq(&mut self) -> u64 {
+        let seq = self.next_gen;
+        self.next_gen += 1;
+        seq
+    }
+
+    fn request(&mut self, mask: RefreshSet) -> Vec<(ListKind, u64)> {
+        let mut to_spawn = Vec::new();
+        for kind in ListKind::ALL {
+            if !kind.selected(mask) {
+                continue;
+            }
+            let idx = kind.index();
+            if self.slots[idx].in_flight.is_none() {
+                let seq = self.alloc_seq();
+                self.slots[idx].in_flight = Some(seq);
+                self.slots[idx].queued = false;
+                to_spawn.push((kind, seq));
+            } else {
+                self.slots[idx].queued = true;
+            }
+        }
+        to_spawn
+    }
+
+    fn complete(&mut self, conn_gen: u64, kind: ListKind, seq: u64, ok: bool) -> Completion {
+        if conn_gen != self.conn_gen {
+            return Completion { accept: false, next_gen: None };
+        }
+        let idx = kind.index();
+        if self.slots[idx].in_flight == Some(seq) {
+            self.slots[idx].in_flight = None;
+        }
+        let accept = ok && seq > self.slots[idx].applied_gen;
+        if accept {
+            self.slots[idx].applied_gen = seq;
+        }
+        let next_gen = if self.slots[idx].in_flight.is_none() && self.slots[idx].queued {
+            let next = self.alloc_seq();
+            self.slots[idx].in_flight = Some(next);
+            self.slots[idx].queued = false;
+            Some(next)
+        } else {
+            None
+        };
+        Completion { accept, next_gen }
+    }
+}
+
+enum ListPayload {
+    Containers(Vec<Container>),
+    Images(Vec<Image>),
+    Volumes(Vec<Volume>),
+    Networks(Vec<Network>),
+}
+
+struct RefreshOutcome {
+    conn_gen: u64,
+    kind: ListKind,
+    seq: u64,
+    /// `Err(true)` means the fetch failed while the engine still answered ping; `Err(false)` means disconnected.
+    result: Result<ListPayload, bool>,
+}
+
+enum EventStreamMsg {
+    Event(EventMessage),
+    Reconnected,
+    Disconnected,
+}
+
 struct BackendState {
     events: EventSink,
     stats: StatsManager,
     logs: LogManager,
+    scheduler: RefreshScheduler,
     containers: Vec<Container>,
     images: Vec<Image>,
     volumes: Vec<Volume>,
@@ -56,6 +197,7 @@ impl BackendState {
             events,
             stats: StatsManager::new(),
             logs: LogManager::new(),
+            scheduler: RefreshScheduler::new(),
             containers: Vec::new(),
             images: Vec::new(),
             volumes: Vec::new(),
@@ -78,6 +220,7 @@ impl BackendState {
         self.containers.clear();
         self.images.clear();
         self.volumes.clear();
+        self.volume_sizes.clear();
         self.disk_in_flight = false;
     }
 
@@ -171,10 +314,19 @@ fn handle_disconnected_command(cmd: DockerCommand, state: &mut BackendState) {
 async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCommand>, state: &mut BackendState) -> bool {
     let docker = conn.docker.clone();
     let endpoint = conn.endpoint.clone();
+    let conn_gen = state.scheduler.reset_connection();
 
-    // Load all lists immediately on connect.
-    if !refresh_lists(&docker, RefreshSet::ALL, state).await {
-        return true;
+    // Open the event stream BEFORE loading the first lists, anchored at the current second so
+    // any change occurring while initial lists are fetched triggers a follow-up refresh.
+    let event_since = Timestamp::now().as_second().max(0);
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<EventStreamMsg>();
+    let ev_task = spawn_event_stream(docker.clone(), event_since, ev_tx);
+
+    // Load all lists outside the command loop so slow list endpoints never block user commands.
+    let (refresh_tx, mut refresh_rx) = mpsc::unbounded_channel::<RefreshOutcome>();
+    let mut refresh_tasks: HashMap<ListKind, JoinHandle<()>> = HashMap::new();
+    for (kind, seq) in state.scheduler.request(RefreshSet::ALL) {
+        spawn_list_refresh(&docker, conn_gen, kind, seq, &refresh_tx, &mut refresh_tasks);
     }
 
     // Resume any streams that the UI requested before we finished connecting.
@@ -182,11 +334,8 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
     state.logs.on_connected(&docker, &state.events);
 
     // Measure disk usage once after connect in the background so initial lists aren't delayed.
-    let (disk_tx, mut disk_rx) = mpsc::unbounded_channel::<Result<DiskReport, String>>();
-    trigger_disk_measure(&docker, &disk_tx, state);
-
-    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Option<Result<EventMessage, String>>>();
-    let mut ev_task = spawn_event_stream(docker.clone(), ev_tx.clone());
+    let (disk_tx, mut disk_rx) = mpsc::unbounded_channel::<(u64, Result<DiskReport, String>)>();
+    trigger_disk_measure(&docker, conn_gen, &disk_tx, state);
 
     let mut pending_refresh = RefreshSet::default();
     let mut refresh_timer: Option<Pin<Box<Sleep>>> = None;
@@ -199,12 +348,12 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                     DockerCommand::Refresh => {
                         pending_refresh = RefreshSet::default();
                         refresh_timer = None;
-                        if !refresh_lists(&docker, RefreshSet::ALL, state).await {
-                            break true;
+                        for (kind, seq) in state.scheduler.request(RefreshSet::ALL) {
+                            spawn_list_refresh(&docker, conn_gen, kind, seq, &refresh_tx, &mut refresh_tasks);
                         }
                     }
                     DockerCommand::MeasureDisk => {
-                        trigger_disk_measure(&docker, &disk_tx, state);
+                        trigger_disk_measure(&docker, conn_gen, &disk_tx, state);
                     }
                     DockerCommand::WatchStats(on) => {
                         state.stats.set_enabled(on, Some(&docker), &state.events);
@@ -239,9 +388,29 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                 }
             }
 
+            outcome = refresh_rx.recv() => {
+                let Some(outcome) = outcome else { continue };
+                let ok = outcome.result.is_ok();
+                let completion = state.scheduler.complete(outcome.conn_gen, outcome.kind, outcome.seq, ok);
+                match outcome.result {
+                    Ok(payload) if completion.accept => {
+                        apply_list_payload(&docker, payload, state);
+                    }
+                    Ok(_) => {}
+                    Err(reachable) => {
+                        if outcome.conn_gen == state.scheduler.conn_gen() && !reachable {
+                            break true;
+                        }
+                    }
+                }
+                if let Some(next_gen) = completion.next_gen {
+                    spawn_list_refresh(&docker, conn_gen, outcome.kind, next_gen, &refresh_tx, &mut refresh_tasks);
+                }
+            }
+
             ev = ev_rx.recv() => {
                 match ev {
-                    Some(Some(Ok(msg))) => {
+                    Some(EventStreamMsg::Event(msg)) => {
                         if let Some(engine_ev) = lists::map_engine_event(&msg) {
                             (state.events)(Event::EngineEvent(engine_ev));
                         }
@@ -256,31 +425,13 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                             }
                         }
                     }
-                    Some(Some(Err(err))) => {
-                        tracing::warn!(%err, "docker event stream errored");
-                        if docker.ping().await.is_ok() {
-                            ev_task.abort();
-                            ev_task = spawn_event_stream(docker.clone(), ev_tx.clone());
-                            pending_refresh.merge(RefreshSet::ALL);
-                            if refresh_timer.is_none() {
-                                refresh_timer = Some(Box::pin(sleep_until(Instant::now() + EVENT_COALESCE)));
-                            }
-                        } else {
-                            break true;
+                    Some(EventStreamMsg::Reconnected) => {
+                        pending_refresh.merge(RefreshSet::ALL);
+                        if refresh_timer.is_none() {
+                            refresh_timer = Some(Box::pin(sleep_until(Instant::now() + EVENT_COALESCE)));
                         }
                     }
-                    Some(None) | None => {
-                        if docker.ping().await.is_ok() {
-                            ev_task.abort();
-                            ev_task = spawn_event_stream(docker.clone(), ev_tx.clone());
-                            pending_refresh.merge(RefreshSet::ALL);
-                            if refresh_timer.is_none() {
-                                refresh_timer = Some(Box::pin(sleep_until(Instant::now() + EVENT_COALESCE)));
-                            }
-                        } else {
-                            break true;
-                        }
-                    }
+                    Some(EventStreamMsg::Disconnected) | None => break true,
                 }
             }
 
@@ -293,18 +444,22 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
             } => {
                 refresh_timer = None;
                 let mask = std::mem::take(&mut pending_refresh);
-                if !mask.is_empty() && !refresh_lists(&docker, mask, state).await {
-                    break true;
+                if !mask.is_empty() {
+                    for (kind, seq) in state.scheduler.request(mask) {
+                        spawn_list_refresh(&docker, conn_gen, kind, seq, &refresh_tx, &mut refresh_tasks);
+                    }
                 }
             }
 
             disk = disk_rx.recv() => {
-                state.disk_in_flight = false;
-                if let Some(Ok(report)) = disk {
-                    state.volume_sizes = report.volume_sizes;
-                    (state.events)(Event::DiskUsage(report.usage));
-                    if lists::apply_volume_sizes(&mut state.volumes, &state.volume_sizes) {
-                        (state.events)(Event::Volumes(state.volumes.clone()));
+                if let Some((disk_conn_gen, res)) = disk && disk_conn_gen == state.scheduler.conn_gen() {
+                    state.disk_in_flight = false;
+                    if let Ok(report) = res {
+                        state.volume_sizes = report.volume_sizes;
+                        (state.events)(Event::DiskUsage(report.usage));
+                        if lists::apply_volume_sizes(&mut state.volumes, &state.volume_sizes) {
+                            (state.events)(Event::Volumes(state.volumes.clone()));
+                        }
                     }
                 }
             }
@@ -312,23 +467,118 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
     };
 
     ev_task.abort();
+    for (_, handle) in refresh_tasks.drain() {
+        handle.abort();
+    }
     should_reconnect
 }
 
-fn spawn_event_stream(docker: Docker, tx: UnboundedSender<Option<Result<EventMessage, String>>>) -> JoinHandle<()> {
+fn spawn_list_refresh(
+    docker: &Docker,
+    conn_gen: u64,
+    kind: ListKind,
+    seq: u64,
+    tx: &UnboundedSender<RefreshOutcome>,
+    tasks: &mut HashMap<ListKind, JoinHandle<()>>,
+) {
+    let docker = docker.clone();
+    let tx = tx.clone();
+    let handle = tokio::spawn(async move {
+        let fetched = match kind {
+            ListKind::Containers => lists::fetch_containers(&docker).await.map(ListPayload::Containers),
+            ListKind::Images => lists::fetch_images(&docker, &[]).await.map(ListPayload::Images),
+            ListKind::Volumes => lists::fetch_volumes(&docker, &[], &HashMap::new()).await.map(ListPayload::Volumes),
+            ListKind::Networks => lists::fetch_networks(&docker).await.map(ListPayload::Networks),
+        };
+        let result = match fetched {
+            Ok(payload) => Ok(payload),
+            Err(err) => {
+                tracing::warn!(?kind, %err, "failed to refresh list");
+                let reachable = timeout(PING_TIMEOUT, docker.ping()).await.is_ok_and(|r| r.is_ok());
+                Err(reachable)
+            }
+        };
+        let _ = tx.send(RefreshOutcome { conn_gen, kind, seq, result });
+    });
+    tasks.insert(kind, handle);
+}
+
+fn apply_list_payload(docker: &Docker, payload: ListPayload, state: &mut BackendState) {
+    match payload {
+        ListPayload::Containers(containers) => {
+            state.containers = containers;
+            let running = state.running_ids();
+            state.stats.sync_running(running, Some(docker), &state.events);
+            (state.events)(Event::Containers(state.containers.clone()));
+
+            if lists::apply_image_container_counts(&mut state.images, &state.containers) {
+                (state.events)(Event::Images(state.images.clone()));
+            }
+            if lists::apply_volume_users(&mut state.volumes, &state.containers) {
+                (state.events)(Event::Volumes(state.volumes.clone()));
+            }
+        }
+        ListPayload::Images(mut images) => {
+            lists::apply_image_container_counts(&mut images, &state.containers);
+            state.images = images;
+            (state.events)(Event::Images(state.images.clone()));
+        }
+        ListPayload::Volumes(mut volumes) => {
+            lists::apply_volume_sizes(&mut volumes, &state.volume_sizes);
+            lists::apply_volume_users(&mut volumes, &state.containers);
+            state.volumes = volumes;
+            (state.events)(Event::Volumes(state.volumes.clone()));
+        }
+        ListPayload::Networks(networks) => {
+            (state.events)(Event::Networks(networks));
+        }
+    }
+}
+
+fn spawn_event_stream(docker: Docker, initial_since: i64, tx: UnboundedSender<EventStreamMsg>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut stream = docker.events(None::<EventsOptions>);
-        while let Some(item) = stream.next().await {
-            let mapped = item.map_err(|e| e.to_string());
-            if tx.send(Some(mapped)).is_err() {
+        let mut since = initial_since;
+        loop {
+            let since_str = since.to_string();
+            let opts = EventsOptionsBuilder::new().since(&since_str).build();
+            let mut stream = docker.events(Some(opts));
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(msg) => {
+                        if let Some(t) = msg.time {
+                            since = since.max(t);
+                        }
+                        if tx.send(EventStreamMsg::Event(msg)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "docker event stream errored");
+                        break;
+                    }
+                }
+            }
+
+            // Probe reachability off the command loop before deciding whether to reopen or reconnect.
+            if timeout(PING_TIMEOUT, docker.ping()).await.is_ok_and(|r| r.is_ok()) {
+                since = Timestamp::now().as_second().max(since);
+                if tx.send(EventStreamMsg::Reconnected).is_err() {
+                    return;
+                }
+            } else {
+                let _ = tx.send(EventStreamMsg::Disconnected);
                 return;
             }
         }
-        let _ = tx.send(None);
     })
 }
 
-fn trigger_disk_measure(docker: &Docker, disk_tx: &UnboundedSender<Result<DiskReport, String>>, state: &mut BackendState) {
+fn trigger_disk_measure(
+    docker: &Docker,
+    conn_gen: u64,
+    disk_tx: &UnboundedSender<(u64, Result<DiskReport, String>)>,
+    state: &mut BackendState,
+) {
     if state.disk_in_flight {
         return;
     }
@@ -337,82 +587,8 @@ fn trigger_disk_measure(docker: &Docker, disk_tx: &UnboundedSender<Result<DiskRe
     let tx = disk_tx.clone();
     tokio::spawn(async move {
         let res = lists::fetch_disk_usage(&docker).await.map_err(|e| e.to_string());
-        let _ = tx.send(res);
+        let _ = tx.send((conn_gen, res));
     });
-}
-
-/// Refreshes the requested lists, returning `false` if the engine appears unreachable.
-async fn refresh_lists(docker: &Docker, mask: RefreshSet, state: &mut BackendState) -> bool {
-    // Refresh containers first when requested so Image.containers and Volume.used_by see fresh data.
-    if mask.containers {
-        match lists::fetch_containers(docker).await {
-            Ok(containers) => {
-                state.containers = containers;
-                let running = state.running_ids();
-                state.stats.sync_running(running, Some(docker), &state.events);
-                (state.events)(Event::Containers(state.containers.clone()));
-
-                if !mask.images && lists::apply_image_container_counts(&mut state.images, &state.containers) {
-                    (state.events)(Event::Images(state.images.clone()));
-                }
-                if !mask.volumes && lists::apply_volume_users(&mut state.volumes, &state.containers) {
-                    (state.events)(Event::Volumes(state.volumes.clone()));
-                }
-            }
-            Err(err) => {
-                tracing::warn!(%err, "failed to refresh containers");
-                if docker.ping().await.is_err() {
-                    return false;
-                }
-            }
-        }
-    }
-
-    let img_fut = async { if mask.images { Some(lists::fetch_images(docker, &state.containers).await) } else { None } };
-    let vol_fut =
-        async { if mask.volumes { Some(lists::fetch_volumes(docker, &state.containers, &state.volume_sizes).await) } else { None } };
-    let net_fut = async { if mask.networks { Some(lists::fetch_networks(docker).await) } else { None } };
-
-    let (img_res, vol_res, net_res) = tokio::join!(img_fut, vol_fut, net_fut);
-
-    let mut had_error = false;
-    if let Some(res) = img_res {
-        match res {
-            Ok(images) => {
-                state.images = images;
-                (state.events)(Event::Images(state.images.clone()));
-            }
-            Err(err) => {
-                tracing::warn!(%err, "failed to refresh images");
-                had_error = true;
-            }
-        }
-    }
-    if let Some(res) = vol_res {
-        match res {
-            Ok(volumes) => {
-                state.volumes = volumes;
-                (state.events)(Event::Volumes(state.volumes.clone()));
-            }
-            Err(err) => {
-                tracing::warn!(%err, "failed to refresh volumes");
-                had_error = true;
-            }
-        }
-    }
-    if let Some(res) = net_res {
-        match res {
-            Ok(networks) => {
-                (state.events)(Event::Networks(networks));
-            }
-            Err(err) => {
-                tracing::warn!(%err, "failed to refresh networks");
-                had_error = true;
-            }
-        }
-    }
-
-    !(had_error && docker.ping().await.is_err())
 }
 
 fn spawn_operation(cmd: DockerCommand, docker: Docker, endpoint: String, events: EventSink) {
@@ -561,5 +737,90 @@ fn command_op(cmd: &DockerCommand) -> Option<&Op> {
         | DockerCommand::WatchLogs { .. }
         | DockerCommand::UnwatchLogs { .. }
         | DockerCommand::WatchStats(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_scheduler_coalesces_to_one_in_flight_plus_one_queued() {
+        let mut sched = RefreshScheduler::new();
+        let conn = sched.reset_connection();
+
+        let containers_only = RefreshSet { containers: true, ..RefreshSet::default() };
+        let images_only = RefreshSet { images: true, ..RefreshSet::default() };
+
+        // First request starts immediately
+        let first = sched.request(containers_only);
+        assert_eq!(first, vec![(ListKind::Containers, 1)]);
+
+        // Multiple requests while in flight coalesce into a single queued follow-up
+        assert!(sched.request(containers_only).is_empty());
+        assert!(sched.request(containers_only).is_empty());
+        assert!(sched.request(containers_only).is_empty());
+
+        // Independent list kinds still run immediately
+        assert_eq!(sched.request(images_only), vec![(ListKind::Images, 2)]);
+
+        // Finishing gen 1 accepts it and kicks off the single queued refresh (gen 3)
+        let done1 = sched.complete(conn, ListKind::Containers, 1, true);
+        assert_eq!(done1, Completion { accept: true, next_gen: Some(3) });
+
+        // Finishing gen 3 accepts it with nothing more queued
+        let done3 = sched.complete(conn, ListKind::Containers, 3, true);
+        assert_eq!(done3, Completion { accept: true, next_gen: None });
+    }
+
+    #[test]
+    fn refresh_scheduler_never_overwrites_newer_result_with_older() {
+        let mut sched = RefreshScheduler::new();
+        let conn = sched.reset_connection();
+
+        // Suppose gen 5 completed before an older gen 2 arrives out of order
+        let newer = sched.complete(conn, ListKind::Networks, 5, true);
+        assert!(newer.accept);
+
+        let older = sched.complete(conn, ListKind::Networks, 2, true);
+        assert!(!older.accept);
+    }
+
+    #[test]
+    fn refresh_scheduler_drops_results_from_previous_connection() {
+        let mut sched = RefreshScheduler::new();
+        let conn1 = sched.reset_connection();
+        let spawned1 = sched.request(RefreshSet::ALL);
+        let c1_gen = spawned1.iter().find(|(k, _)| *k == ListKind::Containers).expect("containers").1;
+
+        // Reconnect bumps connection generation and starts fresh initial fetches
+        let conn2 = sched.reset_connection();
+        assert_ne!(conn1, conn2);
+        let spawned2 = sched.request(RefreshSet::ALL);
+        let c2_gen = spawned2.iter().find(|(k, _)| *k == ListKind::Containers).expect("containers").1;
+
+        // Late result from connection 1 is dropped and does not disturb connection 2's slot
+        assert_eq!(sched.complete(conn1, ListKind::Containers, c1_gen, true), Completion { accept: false, next_gen: None });
+        // Connection 2's own result still applies cleanly
+        assert_eq!(sched.complete(conn2, ListKind::Containers, c2_gen, true), Completion { accept: true, next_gen: None });
+    }
+
+    #[test]
+    fn refresh_scheduler_error_preserves_applied_gen_and_drains_queued() {
+        let mut sched = RefreshScheduler::new();
+        let conn = sched.reset_connection();
+        let mask = RefreshSet { volumes: true, ..RefreshSet::default() };
+
+        let first = sched.request(mask);
+        assert_eq!(first, vec![(ListKind::Volumes, 1)]);
+        // An event arrives while initial volume load is in flight
+        assert!(sched.request(mask).is_empty());
+
+        // Initial load fails: must not advance applied_gen, and must launch queued follow-up
+        let failed = sched.complete(conn, ListKind::Volumes, 1, false);
+        assert_eq!(failed, Completion { accept: false, next_gen: Some(2) });
+
+        let retry = sched.complete(conn, ListKind::Volumes, 2, true);
+        assert_eq!(retry, Completion { accept: true, next_gen: None });
     }
 }
