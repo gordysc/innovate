@@ -128,6 +128,145 @@ pub fn activity(app: &mut App) {
     );
 }
 
+pub fn open_image(app: &mut App, tab: crate::pages::images::Tab) {
+    let Some(id) = app.docker.images.iter().find(|img| img.tags.iter().any(|t| t.contains("postgres:17.6"))).map(|img| img.id.clone())
+    else {
+        return;
+    };
+    crate::pages::images::show(app, &id);
+    app.pages.images.tab = tab;
+    let short = short_id(&id);
+    app.apply(Event::ImageDetails(Box::new(ImageDetails {
+        id: id.clone(),
+        os: "linux".into(),
+        arch: "amd64".into(),
+        author: "PostgreSQL Docker Community".into(),
+        entrypoint: vec!["docker-entrypoint.sh".into()],
+        cmd: vec!["postgres".into()],
+        env: vec![
+            ("PATH".into(), "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin".into()),
+            ("GOSU_VERSION".into(), "1.17".into()),
+            ("LANG".into(), "en_US.utf8".into()),
+            ("PG_MAJOR".into(), "17".into()),
+            ("PGDATA".into(), "/var/lib/postgresql/data".into()),
+        ],
+        exposed_ports: vec!["5432/tcp".into()],
+        working_dir: "/".into(),
+        user: "postgres".into(),
+        layers: vec![
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  CMD [\"postgres\"]".into(), size: 0, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  EXPOSE 5432".into(), size: 0, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  ENTRYPOINT [\"docker-entrypoint.sh\"]".into(), size: 0, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "COPY docker-entrypoint.sh /usr/local/bin/ # buildkit".into(), size: 12_800, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  ENV PGDATA=/var/lib/postgresql/data".into(), size: 0, comment: String::new() },
+            ImageLayer {
+                created: Some(ago(25 * 86_400)),
+                created_by: "RUN |1 PG_MAJOR=17 /bin/sh -c set -eux; apt-get update; apt-get install -y --no-install-recommends postgresql-17 postgresql-contrib-17; rm -rf /var/lib/apt/lists/* # buildkit".into(),
+                size: 298_000_000,
+                comment: String::new(),
+            },
+            ImageLayer {
+                created: Some(ago(25 * 86_400)),
+                created_by: "/bin/sh -c set -eux; apt-get update; apt-get install -y --no-install-recommends locales ca-certificates; localedef -i en_US -f UTF-8 en_US.UTF-8".into(),
+                size: 62_000_000,
+                comment: String::new(),
+            },
+            ImageLayer { created: Some(ago(29 * 86_400)), created_by: "ADD debian-bookworm-slim.tar.xz / # buildkit".into(), size: 78_000_000, comment: String::new() },
+        ],
+        raw_json: format!("{{\n  \"Id\": \"{id}\",\n  \"RepoTags\": [\n    \"docker.io/library/postgres:17.6\"\n  ],\n  \"Os\": \"linux\",\n  \"Architecture\": \"amd64\",\n  \"Size\": 438000000,\n  \"ShortId\": \"{short}\"\n}}"),
+    })));
+}
+
+pub fn open_image_pull(app: &mut App) {
+    app.navigate(Route::Images);
+    crate::pages::images::open_pull(app);
+    app.pages.images.pull.reference.replace_text_recorded("postgres:18");
+    let op = app.start("postgres:18", "Pulling postgres:18", |op| DockerCommand::Pull { op, reference: "postgres:18".into() });
+    app.pages.images.pull.op = Some(op);
+    app.apply(Event::OpProgress { op, fraction: Some(0.62), message: "Downloading layer 3/5 — 84 MB of 136 MB".into() });
+}
+
+pub fn open_image_prune(app: &mut App) {
+    app.navigate(Route::Images);
+    crate::pages::images::open_prune(app);
+    app.pages.images.prune.all = true;
+    app.changed();
+}
+
+pub fn open_volume(app: &mut App) {
+    if let Some(vol) = app.docker.volumes.iter_mut().find(|v| v.name == "shop-postgres-data") {
+        vol.labels.insert("com.innovate.env".into(), "development".into());
+        vol.labels.insert("com.innovate.backup".into(), "daily".into());
+        vol.options.insert("type".into(), "ext4".into());
+        vol.options.insert("o".into(), "noatime".into());
+    }
+    crate::pages::volumes::show(app, "shop-postgres-data");
+}
+
+pub fn open_volume_create(app: &mut App) {
+    app.navigate(Route::Volumes);
+    crate::pages::volumes::open_create(app);
+    app.pages.volumes.create.name.replace_text_recorded("shop-uploads");
+    app.pages
+        .volumes
+        .create
+        .labels
+        .push(crate::pages::volumes::LabelEntry { key: rune::TextEdit::new("app"), value: rune::TextEdit::new("shop") });
+    app.changed();
+}
+
+pub fn open_volume_prune(app: &mut App) {
+    app.navigate(Route::Volumes);
+    crate::pages::volumes::open_prune(app);
+    app.pages.volumes.prune.include_named = true;
+    app.changed();
+}
+
+pub fn open_volumes_unmeasured(app: &mut App) {
+    for v in &mut app.docker.volumes {
+        v.size = None;
+    }
+    app.navigate(Route::Volumes);
+}
+
+pub fn open_network(app: &mut App) {
+    if let Some(net) = app.docker.networks.iter_mut().find(|n| n.name == "aspire-session-network-Shop") {
+        net.labels.insert("com.microsoft.developer.aspire.session".into(), "Shop".into());
+    }
+    crate::pages::networks::show(app, "aspire-session-network-Shop");
+}
+
+pub fn open_network_builtin(app: &mut App) {
+    crate::pages::networks::show(app, "bridge");
+}
+
+pub fn open_network_create(app: &mut App) {
+    app.navigate(Route::Networks);
+    crate::pages::networks::open_create(app);
+    app.pages.networks.create.name.replace_text_recorded("shop-internal");
+    app.pages.networks.create.subnet.replace_text_recorded("172.28.0.0/16");
+    app.pages.networks.create.internal = true;
+    app.changed();
+}
+
+pub fn open_images_empty(app: &mut App) {
+    app.apply(Event::Images(Vec::new()));
+    app.navigate(Route::Images);
+}
+
+pub fn open_volumes_loading(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Connecting));
+    app.navigate(Route::Volumes);
+}
+
+pub fn open_networks_unavailable(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "connect: no such file or directory (/var/run/docker.sock)".into(),
+        hint: "Start Docker Desktop or the dockerd service, then try again.".into(),
+    }));
+    app.navigate(Route::Networks);
+}
+
 // Docker
 
 fn engine() -> EngineInfo {
