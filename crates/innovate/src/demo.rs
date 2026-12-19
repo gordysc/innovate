@@ -415,7 +415,8 @@ pub fn overview_healthy(app: &mut App) {
             c.health = Some(Health::Healthy);
         }
     }
-    app.aspire.logs.retain(|l| l.severity < Severity::Error);
+    let entries = logs().into_iter().filter(|l| l.severity < Severity::Error).collect();
+    app.apply(Event::Logs { path: SHOP.to_owned(), reset: true, entries });
     app.navigate(Route::Overview);
 }
 
