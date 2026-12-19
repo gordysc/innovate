@@ -24,7 +24,10 @@ const MAX_VISIBLE: usize = 40;
 pub struct Palette {
     pub query: TextEdit,
     open: bool,
+    /// Where the highlight is, and the entry it's on. Lists change while the palette is open, so
+    /// the entry decides and the index is only for when that entry goes away.
     selected: usize,
+    selected_id: Option<String>,
     recent: Vec<String>,
 }
 
@@ -35,7 +38,7 @@ impl Palette {
 
     pub fn open(&mut self, tx: &mut Tx) {
         self.open = true;
-        self.selected = 0;
+        self.select_first();
         self.query.replace_text_recorded("");
         tx.focus_when_shown_in("palette-input", "input", false);
     }
@@ -43,7 +46,7 @@ impl Palette {
     /// Opens the palette with pre-filled text, for scenes and tests without a `Tx`.
     pub fn open_with(&mut self, query: &str) {
         self.open = true;
-        self.selected = 0;
+        self.select_first();
         self.query.replace_text_recorded(query);
     }
 
@@ -67,6 +70,17 @@ impl Palette {
 
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    fn select_first(&mut self) {
+        self.selected = 0;
+        self.selected_id = None;
+    }
+
+    /// The highlighted row of `ranked`: the same answer for drawing, moving and running.
+    fn highlighted(&self, catalog: &[Entry], ranked: &[Ranked]) -> usize {
+        let kept = self.selected_id.as_ref().and_then(|id| ranked.iter().position(|hit| &catalog[hit.index].id == id));
+        kept.unwrap_or_else(|| self.selected.min(ranked.len().saturating_sub(1)))
     }
 }
 
@@ -912,24 +926,16 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Down => {
-            let count = current_ranked(app).1.len();
-            if count > 0 {
-                app.palette.selected = (app.palette.selected + 1) % count;
-                reveal_selected(app, tx);
-            }
+            move_selection(app, tx, |at, count| (at + 1) % count);
             true
         }
         Key::Up => {
-            let count = current_ranked(app).1.len();
-            if count > 0 {
-                app.palette.selected = if app.palette.selected == 0 { count - 1 } else { app.palette.selected - 1 };
-                reveal_selected(app, tx);
-            }
+            move_selection(app, tx, |at, count| (at + count - 1) % count);
             true
         }
         Key::Enter => {
             let (catalog, ranked) = current_ranked(app);
-            if let Some(hit) = ranked.get(app.palette.selected).or_else(|| ranked.first()) {
+            if let Some(hit) = ranked.get(app.palette.highlighted(&catalog, &ranked)) {
                 let entry = &catalog[hit.index];
                 let (id, action) = (entry.id.clone(), entry.action.clone());
                 execute(app, &id, &action, tx);
@@ -940,8 +946,15 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-fn reveal_selected(app: &App, tx: &mut Tx) {
-    tx.scroll_into_view_in("palette-results", format!("palette-row-{}", app.palette.selected));
+fn move_selection(app: &mut App, tx: &mut Tx, step: impl Fn(usize, usize) -> usize) {
+    let (catalog, ranked) = current_ranked(app);
+    if ranked.is_empty() {
+        return;
+    }
+    let next = step(app.palette.highlighted(&catalog, &ranked), ranked.len());
+    app.palette.selected = next;
+    app.palette.selected_id = Some(catalog[ranked[next].index].id.clone());
+    tx.scroll_into_view_in("palette-results", format!("palette-row-{next}"));
 }
 
 fn current_ranked(app: &App) -> (Vec<Entry>, Vec<Ranked>) {
@@ -958,7 +971,7 @@ pub fn view(app: &App, ui: &mut Ui) {
     }
     let k = ui.k;
     let (catalog, ranked) = current_ranked(app);
-    let selected = if ranked.is_empty() { 0 } else { app.palette.selected.min(ranked.len() - 1) };
+    let selected = app.palette.highlighted(&catalog, &ranked);
 
     let input = TextInput::new(&app.palette.query)
         .plain()
@@ -969,7 +982,7 @@ pub fn view(app: &App, ui: &mut Ui) {
         .height(46.0)
         .trailing(Keybind::new(&["Esc"]).variant(KeybindVariant::Neutral).build(k))
         .on_edit(|s: &mut App| &mut s.palette.query)
-        .on_change(|s: &mut App, _| s.palette.selected = 0)
+        .on_change(|s: &mut App, _| s.palette.select_first())
         .on_key_preview(on_key)
         .build(k)
         .key("palette-input");
@@ -1148,6 +1161,21 @@ mod tests {
         let ids: Vec<&str> = ranked.iter().map(|r| list[r.index].id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
         assert!(ranked[0].recent && ranked[1].recent && !ranked[2].recent);
+    }
+
+    #[test]
+    fn highlight_stays_on_its_entry_when_the_list_changes() {
+        let mut list = vec![
+            sample_entry("a", Category::Action, "Stop a", ""),
+            sample_entry("b", Category::Action, "Stop b", ""),
+            sample_entry("c", Category::Action, "Stop c", ""),
+        ];
+        let palette = Palette { selected: 1, selected_id: Some("b".into()), ..Palette::default() };
+        list.remove(0);
+        assert_eq!(palette.highlighted(&list, &rank("", &list, &[], 10)), 0, "still on b");
+        list.remove(0);
+        assert_eq!(palette.highlighted(&list, &rank("", &list, &[], 10)), 0, "b has gone, so the nearest row");
+        assert_eq!(palette.highlighted(&[], &[]), 0);
     }
 
     #[test]
