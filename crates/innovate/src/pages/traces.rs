@@ -616,7 +616,7 @@ fn trace_at(app: &App, row: usize) -> Option<&Trace> {
 
 fn trace_cell(app: &App, t: &Trace, column: &str, max_chips: usize, k: &Kit) -> Cell {
     match column {
-        "time" => Cell::text(t.start.to_zoned(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string()).mono().muted(),
+        "time" => Cell::text(t.start.to_zoned_datetime(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string()).mono().muted(),
         "name" => {
             let mut r = row().w_full().gap(6.0).center_y().min_w(0.0);
             if t.errors > 0 {
@@ -796,7 +796,7 @@ fn waterfall_page(app: &App, trace: &Trace, ui: &mut Ui) -> PageView {
 }
 
 fn waterfall_summary(trace: &Trace, k: &Kit) -> El {
-    let start_str = trace.start.to_zoned(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string();
+    let start_str = trace.start.to_zoned_datetime(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string();
     let short_id = &trace.id[..trace.id.len().min(12)];
 
     let mut summary = row()
@@ -1082,7 +1082,7 @@ fn span_inspector(app: &App, trace: &Trace, k: &Kit) -> Option<El> {
     }
 
     // Timing breakdown.
-    let fmt_ts = |ts: jiff::Timestamp| ts.to_zoned(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string();
+    let fmt_ts = |ts: jiff::Timestamp| ts.to_zoned_datetime(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string();
     let timing_facts = widgets::facts(
         k,
         [
@@ -1219,7 +1219,7 @@ fn span_inspector(app: &App, trace: &Trace, k: &Kit) -> Option<El> {
         for log in span_logs.iter().take(12) {
             let log_id = log.id;
             let tid = trace.id.clone();
-            let t_str = log.at.to_zoned(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string();
+            let t_str = log.at.to_zoned_datetime(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string();
             logs_col = logs_col.child(
                 col()
                     .key(format!("slog-{log_id}"))

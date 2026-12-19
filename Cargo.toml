@@ -21,7 +21,7 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "89439bfb666da46c6
 bollard = { version = "0.22", features = ["ssl"] }
 bytes = "1"
 futures-util = "0.3"
-jiff = { version = "0.2", features = ["serde"] }
+jiff = { version = "1.1", features = ["serde"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

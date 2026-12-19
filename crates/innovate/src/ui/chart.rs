@@ -58,7 +58,7 @@ impl Timeline {
     fn clock(&self, index: usize) -> String {
         let second = self.edge - self.window - MARGIN + index as i64;
         let at = Timestamp::from_second(second).unwrap_or_default();
-        at.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M:%S").to_string()
+        at.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M:%S").to_string()
     }
 
     fn marks(&self) -> Vec<(f32, String)> {
