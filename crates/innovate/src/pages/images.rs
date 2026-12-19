@@ -223,7 +223,8 @@ fn image_details<'a>(docker: &'a crate::app::Docker, id: &str) -> Option<&'a Ima
 }
 
 fn containers_using<'a>(docker: &'a crate::app::Docker, img: &Image) -> Vec<&'a Container> {
-    docker.containers.iter().filter(|c| c.image_id == img.id || img.tags.iter().any(|t| t == &c.image)).collect()
+    // A tag moves when a newer image is pulled, so it only counts when the ID is missing.
+    docker.containers.iter().filter(|c| c.image_id == img.id || (c.image_id.is_empty() && img.tags.contains(&c.image))).collect()
 }
 
 fn repository(img: &Image) -> &str {
@@ -421,8 +422,7 @@ fn collapse_spaces(s: &str) -> String {
 pub fn prune_preview(app: &App, all: bool) -> (Vec<&Image>, u64) {
     let matching: Vec<&Image> = app.docker.images.iter().filter(|img| img.containers == 0 && (all || img.is_dangling())).collect();
     let summed: u64 = matching.iter().map(|img| img.size).sum();
-    let reclaimable =
-        if all { app.docker.disk.map_or(summed, |d| if d.images.reclaimable > 0 { d.images.reclaimable } else { summed }) } else { summed };
+    let reclaimable = if all { app.docker.disk.map_or(summed, |d| d.images.reclaimable) } else { summed };
     (matching, reclaimable)
 }
 

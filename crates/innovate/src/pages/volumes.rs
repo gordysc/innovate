@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use innovate_core::docker::{Container, Volume, short_id};
 use innovate_core::{DockerCommand, format};
@@ -81,6 +82,9 @@ pub struct PruneDialog {
     pub include_named: bool,
 }
 
+/// How long to wait for sizes before the user can ask again.
+const MEASURE_WAIT: Duration = Duration::from_secs(30);
+
 pub struct State {
     pub table: TableState,
     pub query: TextEdit,
@@ -88,8 +92,8 @@ pub struct State {
     pub open: Option<String>,
     pub create: CreateDialog,
     pub prune: PruneDialog,
-    /// True after the user asks to measure sizes, until sizes arrive.
-    pub measuring: bool,
+    /// When the user asked to measure sizes, until every size arrives.
+    pub measuring: Option<Instant>,
     menu: Option<(String, PointerPress)>,
     /// Indexes into `docker.volumes`, filtered and sorted.
     rows: Vec<usize>,
@@ -105,7 +109,7 @@ impl Default for State {
             open: None,
             create: CreateDialog::default(),
             prune: PruneDialog::default(),
-            measuring: false,
+            measuring: None,
             menu: None,
             rows: Vec::new(),
         }
@@ -116,8 +120,10 @@ pub fn sync(app: &mut App) {
     let show_anon = app.settings.show_anonymous_volumes;
     let docker = &app.docker;
     let page = &mut app.pages.volumes;
-    if page.measuring && (docker.volumes.is_empty() || docker.volumes.iter().all(|v| v.size.is_some())) {
-        page.measuring = false;
+    // A failed measurement says nothing here, and some volumes never get a size, so waiting ends by itself.
+    let gave_up = page.measuring.is_some_and(|since| since.elapsed() > MEASURE_WAIT);
+    if gave_up || docker.volumes.iter().all(|v| v.size.is_some()) {
+        page.measuring = None;
     }
     let query = page.query.text.trim().to_lowercase();
     page.rows = (0..docker.volumes.len())
@@ -167,7 +173,7 @@ pub fn open_prune(app: &mut App) {
 }
 
 fn measure_sizes(app: &mut App) {
-    app.pages.volumes.measuring = true;
+    app.pages.volumes.measuring = Some(Instant::now());
     app.send(DockerCommand::MeasureDisk);
     app.changed();
 }
@@ -430,10 +436,10 @@ pub fn view(app: &App, ui: &mut Ui) -> PageView {
             view = view.action(widgets::icon_button(k, &icons::PLUS, "Create volume", open_create).key("volumes-create"));
         } else {
             if has_unmeasured {
-                let measure = Button::new(if page.measuring { "Measuring…" } else { "Measure sizes" })
+                let measure = Button::new(if page.measuring.is_some() { "Measuring…" } else { "Measure sizes" })
                     .variant(ButtonVariant::Neutral)
                     .control_size(ControlSize::Regular)
-                    .disabled(page.measuring)
+                    .disabled(page.measuring.is_some())
                     .on_press(measure_sizes)
                     .build(k)
                     .key("volumes-measure");
@@ -631,7 +637,7 @@ fn inspector_details(app: &App, v: &Volume, k: &Kit) -> El {
         ],
     ));
     if v.size.is_none() {
-        let measuring = app.pages.volumes.measuring;
+        let measuring = app.pages.volumes.measuring.is_some();
         facts_col = facts_col.child(
             row().child(
                 Button::new(if measuring { "Measuring…" } else { "Measure disk usage" })
@@ -900,7 +906,7 @@ fn prune_dialog(app: &App, ui: &mut Ui) {
                 .child(text(summary).font(k.ty.small_medium).color(k.c.text_base).grow(1.0).min_w(0.0).wrap())
                 .child(text(space).font(k.ty.small).color(k.c.text_muted)),
         );
-        for v in targets.iter().take(8) {
+        for v in &targets {
             let mut label = row().gap(6.0).center_y().grow(1.0).min_w(0.0);
             if v.is_anonymous() {
                 label = label
@@ -913,9 +919,6 @@ fn prune_dialog(app: &App, ui: &mut Ui) {
             }
             let size = v.size.map_or_else(|| "—".to_owned(), format::bytes);
             list = list.child(row().w_full().gap(8.0).center_y().child(label).child(text(size).font(k.ty.mono).color(k.c.text_muted)));
-        }
-        if targets.len() > 8 {
-            list = list.child(widgets::muted(k, format!("and {} more", targets.len() - 8)));
         }
         content = content.child(widgets::card(k).w_full().padding(10.0).child(list));
     }
