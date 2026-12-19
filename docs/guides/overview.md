@@ -26,7 +26,7 @@ Below the attention band, Overview shows:
 - **Selected AppHost**: state, Aspire SDK version, PID, quick controls (**Dashboard**, **Restart**, **Stop**, or **Start**), and a proportional resource health bar linking to [Resources](/guides/resources) and error counts in [Structured logs](/guides/logs#structured-logs).
 - **Docker compute**: aggregate CPU percentage and memory usage across all running containers over the last two minutes, with hover inspection.
 - **Busiest containers**: top 5 running containers ranked by current CPU usage (then memory), with inline sparklines. Clicking a row opens that container's [Stats tab](/guides/containers#stats).
-- **Disk usage**: total and reclaimable space across images, containers, volumes, and build cache, with a button to re-measure disk usage (`DockerCommand::MeasureDisk`). Clicking Images, Containers, or Volumes opens that page.
+- **Disk usage**: total and reclaimable space across images, containers, volumes, and build cache, with a button to re-measure disk usage (`DockerCommand::MeasureDisk`). Clicking Images, Containers, or Volumes opens that page. When the build cache has reclaimable space, a **Prune** button appears beside **Build cache**; it asks for confirmation first, prunes unused build cache entries, and measures disk usage again afterwards.
 - **Recent activity**: the 8 most recent Docker engine events translated into plain English (such as container starts, health transitions, and image pulls). Click an event to open the object it refers to.
 
 ## Sidebar and AppHost picker
@@ -51,7 +51,7 @@ Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS) or cli
 The palette searches across:
 
 - **Pages**: all 13 pages in the app.
-- **AppHosts**: select an AppHost, start/stop/restart it, or open its web dashboard.
+- **AppHosts**: select an AppHost, start/stop/restart it, export telemetry for a running AppHost, or open its web dashboard.
 - **Aspire resources**: open a resource in the inspector, open its web URLs in your browser, or run any enabled resource command.
 - **Docker containers**: open container details, start/stop/restart/resume a container, or open a published TCP port in your browser.
 - **Images, volumes, and networks**: jump directly to any object's inspector.

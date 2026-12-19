@@ -268,11 +268,15 @@ pub struct App {
     pub toasts: Vec<ToastItem>,
     /// A question to answer before something destructive happens.
     pub confirm: Option<Confirm>,
+    /// The running AppHost whose telemetry export dialog is open.
+    pub export_host: Option<String>,
     pub palette: Palette,
     /// The sidebar's AppHost picker is open.
     pub host_menu: bool,
     pub pages: Pages,
     watches: Watches,
+    /// Latest normal (non-maximized, non-fullscreen) window size, written on close.
+    window_size: Option<(f32, f32)>,
     next_id: u64,
 }
 
@@ -289,10 +293,12 @@ impl App {
             ops: BTreeMap::new(),
             toasts: Vec::new(),
             confirm: None,
+            export_host: None,
             palette: Palette::default(),
             host_menu: false,
             pages: Pages::default(),
             watches: Watches::default(),
+            window_size: None,
             next_id: 1,
             settings,
             settings_path: None,
@@ -398,7 +404,25 @@ impl App {
         self.changed();
     }
 
+    /// Remembers the window's latest logical size in memory; written on close or the next settings save.
+    pub fn note_window_size(&mut self, size: (f32, f32)) {
+        self.window_size = Some(size);
+    }
+
+    /// Persists the latest recorded window size if it changed since the last save.
+    pub fn save_window_size(&mut self) {
+        if let Some(size) = self.window_size
+            && self.settings.window != Some(size)
+        {
+            self.settings.window = Some(size);
+            self.save_settings();
+        }
+    }
+
     fn save_settings(&mut self) {
+        if let Some(size) = self.window_size {
+            self.settings.window = Some(size);
+        }
         if let Some(path) = &self.settings_path
             && let Err(error) = store::save(path, &self.settings)
         {
@@ -453,6 +477,34 @@ impl App {
 
     pub fn restart_app_host(&mut self, path: &str) {
         self.app_host_op(path, "Restarting", |op, path| AspireCommand::Restart { op, path });
+    }
+
+    /// Opens the export dialog so the user knows the zip contains logs and environment details.
+    pub fn ask_export_app_host(&mut self, path: &str) {
+        self.export_host = Some(path.to_owned());
+        self.changed();
+    }
+
+    /// Asks where to save a running AppHost's telemetry archive, then starts exporting.
+    pub fn export_app_host(&mut self, path: &str, tx: &mut Tx) {
+        let name = app_host_name(path);
+        let host_path = path.to_owned();
+        let options =
+            FileDialogOptions { title: format!("Export {name} telemetry"), file_name: Some(export_file_name(path)), ..Default::default() }
+                .filter("Zip archives", &["zip"]);
+        tx.save_file(options, move |s: &mut App, result, _| match result {
+            Ok(Some(dest)) => {
+                s.start_export_app_host(&host_path, dest.to_string_lossy().into_owned());
+            }
+            Ok(None) => {}
+            Err(error) => s.notify(NoticeLevel::Error, "Couldn't open the save dialog", Some(error.to_string())),
+        });
+    }
+
+    pub fn start_export_app_host(&mut self, path: &str, output: String) -> OpId {
+        let name = app_host_name(path);
+        let host_path = path.to_owned();
+        self.start(export_op_key(path), format!("Exporting {name} telemetry"), |op| AspireCommand::Export { op, path: host_path, output })
     }
 
     fn app_host_op(&mut self, path: &str, verb: &str, command: fn(Op, String) -> AspireCommand) {
@@ -660,6 +712,18 @@ pub fn app_host_name(path: &str) -> String {
     AppHost { path: path.to_owned(), ..AppHost::default() }.name().to_owned()
 }
 
+pub fn export_op_key(path: &str) -> String {
+    format!("export:{path}")
+}
+
+/// Suggested zip name for an AppHost export, such as `Shop-telemetry.zip`.
+pub fn export_file_name(path: &str) -> String {
+    let raw = app_host_name(path);
+    let clean: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' }).collect();
+    let stem = clean.trim_matches(['-', '.']);
+    if stem.is_empty() { "apphost-telemetry.zip".to_owned() } else { format!("{stem}-telemetry.zip") }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
@@ -770,5 +834,58 @@ mod tests {
         app.apply(Event::Containers(vec![container("a", ContainerState::Running)]));
         app.apply(Event::Engine(EngineStatus::Unavailable { error: "refused".into(), hint: "start it".into() }));
         assert!(app.docker.containers.is_empty() && !app.docker.loaded);
+    }
+
+    #[test]
+    fn window_size_is_not_written_on_resize_and_saves_once_on_close() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+
+        let (mut app, _rx) = app();
+        app.settings_path = Some(path.clone());
+
+        app.note_window_size((1400.0, 900.0));
+        app.note_window_size((1440.0, 920.0));
+        assert!(!path.exists(), "resizing must not write settings.json");
+
+        app.save_window_size();
+        assert_eq!(store::load(&path).window, Some((1440.0, 920.0)));
+
+        // Calling save_window_size again with no change does not rewrite the file.
+        std::fs::remove_file(&path).expect("remove");
+        app.save_window_size();
+        assert!(!path.exists(), "unchanged size must not rewrite settings.json");
+
+        // Demo/snapshot apps have no settings_path and never write.
+        let (mut demo_app, _rx) = app_without_path();
+        demo_app.note_window_size((1500.0, 950.0));
+        demo_app.save_window_size();
+        assert_eq!(demo_app.settings.window, Some((1500.0, 950.0)));
+    }
+
+    fn app_without_path() -> (App, Receiver<Command>) {
+        let (app, rx) = app();
+        assert!(app.settings_path.is_none());
+        (app, rx)
+    }
+
+    #[test]
+    fn export_app_host_suggests_zip_name_and_sends_command() {
+        assert_eq!(export_file_name("/src/Shop/Shop.AppHost/Shop.AppHost.csproj"), "Shop-telemetry.zip");
+        assert_eq!(export_file_name("/src/My App/My App.AppHost.csproj"), "My-App-telemetry.zip");
+
+        let (mut app, rx) = app();
+        let host = "/src/Shop/Shop.AppHost/Shop.AppHost.csproj";
+        let op = app.start_export_app_host(host, "/tmp/Shop-telemetry.zip".into());
+        assert!(app.busy(&export_op_key(host)).is_some());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Command::Aspire(AspireCommand::Export { path, output, .. }))
+                if path == host && output == "/tmp/Shop-telemetry.zip"
+        ));
+
+        app.apply(Event::OpFinished { op, result: Ok(Some("Exported to /tmp/Shop-telemetry.zip".into())) });
+        assert!(app.busy(&export_op_key(host)).is_none());
+        assert_eq!(app.toasts.last().map(|t| t.notice.title.as_str()), Some("Exporting Shop telemetry: done"));
     }
 }

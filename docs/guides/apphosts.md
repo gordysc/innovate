@@ -27,6 +27,7 @@ Each AppHost card provides lifecycle controls:
 - **Stop**: stops the running AppHost via `aspire stop`.
 - **Select** / **View resources**: selects this AppHost as the active project for [Resources](/guides/resources), [Console](/guides/logs#console-output), [Structured logs](/guides/logs#structured-logs), [Traces](/guides/traces), and [Metrics](/guides/metrics).
 - **Dashboard**: opens the AppHost's web dashboard in your default browser (when running).
+- **Export telemetry…**: saves resources, console output, structured logs, traces, and metrics for a running AppHost to a `.zip` archive via `aspire export` (also available from the command palette). Innovate warns before saving because the archive includes logs and environment details that may contain secrets or connection strings.
 - **Open folder**: opens the AppHost's directory in your system file manager.
 
 If restore, build, or launch fails, the card displays a danger callout with the extracted compiler, MSBuild, NuGet, or CLI error and a **Copy error** button.

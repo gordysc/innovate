@@ -1,12 +1,13 @@
-//! The confirmation every destructive action goes through.
+//! The confirmation every destructive action goes through, and shared app dialogs.
 
 use std::rc::Rc;
 
-use rune::{El, row};
-use rune_kit::{Button, ButtonVariant, Checkbox, Dialog};
+use rune::{El, Tx, col, icon, row};
+use rune_kit::{Button, ButtonVariant, Callout, Checkbox, Dialog};
 
 use super::Ui;
-use crate::app::App;
+use crate::app::{App, app_host_name};
+use crate::icons;
 
 /// A question, and what to do when the answer is yes. Ask it with [`App::ask`].
 #[derive(Clone)]
@@ -61,6 +62,45 @@ pub fn confirm(app: &App, ui: &mut Ui) {
             Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.confirm = None).build(k).key("confirm-cancel"),
             act.build(k).key("confirm-yes"),
         ))
+        .build(k, &mut ui.layer);
+}
+
+/// Explains what an Aspire telemetry export contains before opening the native save dialog.
+pub fn export_telemetry(app: &App, ui: &mut Ui) {
+    let Some(path) = &app.export_host else { return };
+    let k = ui.k;
+    let name = app_host_name(path);
+    let host_path = path.clone();
+
+    let warning = Callout::warning()
+        .title("May contain secrets")
+        .description("The zip archive includes logs and environment details, which may hold tokens, passwords or connection strings. Check it before sharing.")
+        .build(k)
+        .key("export-telemetry-warning");
+
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Ghost)
+        .on_press(|s: &mut App| s.export_host = None)
+        .build(k)
+        .key("export-telemetry-cancel");
+    let save = Button::new("Choose file…")
+        .variant(ButtonVariant::Contrast)
+        .leading_with(|c| icon(&icons::DOWNLOAD, 14.0).color(c))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            s.export_host = None;
+            s.export_app_host(&host_path, tx);
+        })
+        .build(k)
+        .key("export-telemetry-save");
+
+    Dialog::new("export-telemetry", format!("Export {name} telemetry"))
+        .description("Saves resources, console output, structured logs, traces and metrics to a zip archive.")
+        .width(460.0)
+        .fit()
+        .open(true)
+        .on_close(|s: &mut App| s.export_host = None)
+        .child(col().w_full().px(16.0).pb(4.0).child(warning))
+        .child(footer(cancel, save))
         .build(k, &mut ui.layer);
 }
 

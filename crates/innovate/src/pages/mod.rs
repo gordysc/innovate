@@ -92,5 +92,5 @@ pub fn watches(app: &App, want: &mut Watches) {
 /// Offers a finished operation to the pages, which may be waiting on it. True when one dealt with
 /// the result, so no toast repeats it.
 pub fn finished(app: &mut App, op: OpId, result: &Result<Option<String>, String>) -> bool {
-    containers::finished(app, op, result) || images::finished(app, op, result)
+    overview::finished(app, op, result) || containers::finished(app, op, result) || images::finished(app, op, result)
 }

@@ -106,3 +106,58 @@ fn settings_toggles_and_appearance_take_effect_at_once() {
     runtime.frame(0.0);
     assert_eq!(runtime.state.settings.appearance, Appearance::Dark);
 }
+
+#[test]
+fn build_cache_prune_button_shows_only_when_reclaimable_and_opens_confirm() {
+    let mut runtime = App::new(spec()).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    runtime.update(|s, _| s.navigate(Route::Overview));
+    runtime.frame(0.0);
+    runtime.update(|_, tx| tx.scroll_into_view_in("overview-scroll", "disk-prune-build-cache"));
+    runtime.frame(0.0);
+
+    let (x, y) = runtime.find("disk-prune-build-cache").expect("prune button visible with reclaimable cache");
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.0);
+    assert!(runtime.state.confirm.is_some());
+    assert!(runtime.find("confirm-yes").is_some());
+
+    // Dismiss and clear reclaimable build cache: button disappears.
+    runtime.update(|s, _| {
+        s.confirm = None;
+        if let Some(disk) = s.docker.disk.as_mut() {
+            disk.build_cache.reclaimable = 0;
+        }
+        s.changed();
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("disk-prune-build-cache").is_none());
+}
+
+#[test]
+fn export_telemetry_opens_dialog_from_apphosts_and_palette() {
+    let mut runtime = App::new(spec()).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    runtime.update(|s, _| s.navigate(Route::Projects));
+    runtime.frame(0.0);
+
+    let (x, y) = runtime.find("host-export-telemetry").expect("export button on running AppHost");
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.0);
+    assert!(runtime.state.export_host.is_some());
+    assert!(runtime.find("export-telemetry-warning").is_some());
+    assert!(runtime.find("export-telemetry-save").is_some());
+
+    // Close dialog, then open it again via the command palette from Overview.
+    runtime.update(|s, _| {
+        s.export_host = None;
+        s.navigate(Route::Overview);
+        s.palette.open_with("export shop");
+    });
+    runtime.frame(0.0);
+    runtime.key(key(Key::Enter));
+    runtime.frame(0.0);
+    assert!(!runtime.state.palette.is_open());
+    assert!(runtime.state.export_host.is_some());
+    assert!(runtime.find("export-telemetry-warning").is_some());
+}
