@@ -91,7 +91,6 @@ pub struct State {
     /// Empty string means "All types".
     pub kind_filter: String,
     pub kind_select: SelectState,
-    pub show_hidden: bool,
     /// Resource names whose children are collapsed in the table.
     pub collapsed: HashSet<String>,
     /// Selected resource (`Resource::name`) shown in the inspector.
@@ -122,7 +121,6 @@ impl Default for State {
             state_select: SelectState::default(),
             kind_filter: String::new(),
             kind_select: SelectState::default(),
-            show_hidden: false,
             collapsed: HashSet::new(),
             open: None,
             hovered: None,
@@ -141,10 +139,10 @@ impl Default for State {
 pub fn show(app: &mut App, name: &str) {
     let resolved = resolve_resource(&app.aspire.resources, name).map(|r| (r.name.clone(), r.hidden));
     let target_name = resolved.as_ref().map_or_else(|| name.to_owned(), |(n, _)| n.clone());
-    let page = &mut app.pages.resources;
-    if resolved.as_ref().is_some_and(|(_, hidden)| *hidden) {
-        page.show_hidden = true;
+    if resolved.as_ref().is_some_and(|(_, hidden)| *hidden) && !app.settings.show_hidden_resources {
+        app.update_settings(|s| s.show_hidden_resources = true);
     }
+    let page = &mut app.pages.resources;
     page.state_filter = StateFilter::All;
     page.kind_filter.clear();
     page.query.replace_text_recorded("");
@@ -154,6 +152,7 @@ pub fn show(app: &mut App, name: &str) {
 }
 
 pub fn sync(app: &mut App) {
+    let show_hidden = app.settings.show_hidden_resources;
     let resources = &app.aspire.resources;
     let page = &mut app.pages.resources;
 
@@ -165,7 +164,7 @@ pub fn sync(app: &mut App) {
     let matching: Vec<usize> = (0..resources.len())
         .filter(|&i| {
             let r = &resources[i];
-            if r.hidden && !page.show_hidden {
+            if r.hidden && !show_hidden {
                 return false;
             }
             if !page.state_filter.matches(r.condition()) {
@@ -444,7 +443,7 @@ pub fn view(app: &App, ui: &mut Ui) -> PageView {
     }
 
     let filters = filter_bar(app, ui);
-    let visible_total = app.aspire.resources.iter().filter(|r| page.show_hidden || !r.hidden).count();
+    let visible_total = app.aspire.resources.iter().filter(|r| app.settings.show_hidden_resources || !r.hidden).count();
     let body = if visible_total == 0 {
         widgets::empty(k, &icons::RESOURCES, "No resources yet", "Resources appear here as soon as the AppHost starts them.", None)
     } else if page.rows.is_empty() {
@@ -547,13 +546,10 @@ fn filter_bar(app: &App, ui: &mut Ui) -> El {
 
     let hidden_count = app.aspire.resources.iter().filter(|r| r.hidden).count();
     let hidden_label = if hidden_count > 0 { format!("Hidden ({hidden_count})") } else { "Hidden".to_owned() };
-    let hidden_switch = Switch::new(page.show_hidden)
+    let hidden_switch = Switch::new(app.settings.show_hidden_resources)
         .key("filter-hidden")
         .label(hidden_label)
-        .on_toggle(|s: &mut App| {
-            s.pages.resources.show_hidden = !s.pages.resources.show_hidden;
-            s.changed();
-        })
+        .on_toggle(|s: &mut App| s.update_settings(|cfg| cfg.show_hidden_resources = !cfg.show_hidden_resources))
         .build(k);
 
     row()
@@ -837,7 +833,7 @@ mod tests {
         let default_count = app.pages.resources.rows.len();
         assert!(app.pages.resources.rows.iter().all(|r| !app.aspire.resources[r.index].hidden));
 
-        app.pages.resources.show_hidden = true;
+        app.settings.show_hidden_resources = true;
         app.changed();
         assert_eq!(app.pages.resources.rows.len(), default_count + 1);
 
@@ -904,7 +900,7 @@ mod tests {
         let mut app = demo::app(Backend::Null);
         show(&mut app, "aspire-dashboard");
         assert_eq!(app.route, Route::Resources);
-        assert!(app.pages.resources.show_hidden);
+        assert!(app.settings.show_hidden_resources);
         assert_eq!(app.pages.resources.open.as_deref(), Some("aspire-dashboard"));
     }
 }

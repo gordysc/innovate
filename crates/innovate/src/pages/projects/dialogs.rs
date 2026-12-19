@@ -156,8 +156,9 @@ fn new_project_dialog(app: &App, ui: &mut Ui) {
         .fit()
         .open(true)
         .on_close(|s: &mut App| s.pages.projects.new_project_open = false)
+        .body_scrollable(true)
         .child(form)
-        .child(footer(cancel, create))
+        .footer(footer(cancel, create))
         .build(k, &mut ui.layer);
 }
 
@@ -336,8 +337,9 @@ fn integration_dialog(app: &App, ui: &mut Ui) {
         .fit()
         .open(true)
         .on_close(|s: &mut App| s.pages.projects.integration_open = false)
+        .body_scrollable(true)
         .child(body)
-        .child(footer(cancel, add))
+        .footer(footer(cancel, add))
         .build(k, &mut ui.layer);
 }
 
@@ -451,8 +453,9 @@ fn discover_dialog(app: &App, ui: &mut Ui) {
         .fit()
         .open(true)
         .on_close(|s: &mut App| s.pages.projects.discover = None)
+        .body_scrollable(true)
         .child(body)
-        .child(footer(cancel, add))
+        .footer(footer(cancel, add))
         .build(k, &mut ui.layer);
 }
 
