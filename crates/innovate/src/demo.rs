@@ -102,18 +102,134 @@ pub fn open_container(app: &mut App, tab: Tab) {
             gateway: "172.20.0.1".into(),
             ..Endpoint::default()
         }],
-        raw_json: "{\n  \"Id\": \"demo\"\n}".into(),
+        raw_json: "{\n  \"Id\": \"cache-ybrunmvh\",\n  \"Name\": \"/cache-ybrunmvh\",\n  \"Config\": {\n    \"Image\": \"docker.io/library/redis:8.2\",\n    \"WorkingDir\": \"/data\",\n    \"Cmd\": [\"redis-server\", \"--appendonly\", \"yes\"]\n  },\n  \"State\": {\n    \"Status\": \"running\",\n    \"Running\": true,\n    \"Pid\": 4182\n  },\n  \"NetworkSettings\": {\n    \"IPAddress\": \"172.20.0.2\"\n  }\n}".into(),
         ..ContainerDetails::default()
     })));
     let lines = [
-        "\x1b[2m1:C\x1b[0m oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo",
-        "\x1b[2m1:C\x1b[0m Redis version=8.2.1, bits=64, commit=00000000, modified=0, pid=1, just started",
-        "\x1b[2m1:M\x1b[0m \x1b[33m# Warning: no config file specified, using the default config\x1b[0m",
-        "\x1b[2m1:M\x1b[0m Running mode=standalone, port=6379.",
-        "\x1b[2m1:M\x1b[0m \x1b[32m* Ready to accept connections tcp\x1b[0m",
+        (2_520, "\x1b[2m1:C\x1b[0m oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo"),
+        (2_519, "\x1b[2m1:C\x1b[0m Redis version=8.2.1, bits=64, commit=00000000, modified=0, pid=1, just started"),
+        (2_519, "\x1b[2m1:M\x1b[0m \x1b[33m# Warning: no config file specified, using the default config\x1b[0m"),
+        (2_518, "\x1b[2m1:M\x1b[0m Running mode=standalone, port=6379."),
+        (2_518, "\x1b[2m1:M\x1b[0m \x1b[32m* Ready to accept connections tcp\x1b[0m"),
     ];
-    let lines = lines.iter().map(|t| LogLine { text: (*t).into(), ..LogLine::default() }).collect();
+    let lines = lines.iter().map(|(secs, t)| LogLine { at: Some(ago(*secs)), text: (*t).into(), ..LogLine::default() }).collect();
     app.apply(Event::ConsoleLines { source: LogSource::Container(id), reset: true, lines });
+}
+
+pub fn container_inspect(app: &mut App) {
+    open_container(app, Tab::Inspect);
+    app.pages.containers.inspect.json_query.replace_text_recorded("redis");
+    app.changed();
+}
+
+pub fn container_logs_search(app: &mut App) {
+    open_container(app, Tab::Logs);
+    app.pages.containers.logs.timestamps = true;
+    app.pages.containers.logs.follow = false;
+    app.pages.containers.logs.at_bottom = false;
+    app.pages.containers.logs.query.replace_text_recorded("Redis");
+    app.changed();
+}
+
+pub fn container_terminal(app: &mut App) {
+    open_container(app, Tab::Terminal);
+    let Some(id) = app.pages.containers.open.clone() else { return };
+    let sess = app.pages.containers.terminal.ensure(&id);
+    sess.log.push("\x1b[1m$ redis-cli ping\x1b[0m\nPONG\n");
+    sess.log.push("\x1b[1m$ cat /missing\x1b[0m\n\x1b[31mcat: /missing: No such file or directory\nExited with code 1\x1b[0m\n");
+    sess.history = vec!["redis-cli ping".into(), "cat /missing".into()];
+    app.changed();
+}
+
+pub fn container_terminal_stopped(app: &mut App) {
+    let Some(id) = app.docker.containers.iter().find(|c| c.state == ContainerState::Exited).map(|c| c.id.clone()) else { return };
+    containers::show(app, &id, Tab::Terminal);
+}
+
+pub fn container_run(app: &mut App) {
+    containers::open_run(app, Some("nginx:1.27-alpine".into()));
+    if let Some(run) = app.pages.containers.run.as_mut() {
+        run.name.replace_text_recorded("docs-preview");
+        run.add_port();
+        run.ports[0].host.replace_text_recorded("8088");
+        run.ports[0].container.replace_text_recorded("80");
+        run.add_env();
+        run.env[0].key.replace_text_recorded("NGINX_PORT");
+        run.env[0].value.replace_text_recorded("80");
+        run.add_mount();
+        run.mounts[0].source.replace_text_recorded("docs_html");
+        run.mounts[0].target.replace_text_recorded("/usr/share/nginx/html");
+        run.mounts[0].read_only = true;
+    }
+    app.changed();
+}
+
+pub fn container_run_pulling(app: &mut App) {
+    containers::open_run(app, Some("postgres:18".into()));
+    let op = app.start("run:postgres:18", "Running postgres:18", |op| DockerCommand::Pull { op, reference: "postgres:18".into() });
+    if let Some(run) = app.pages.containers.run.as_mut() {
+        run.running_op = Some(op);
+    }
+    app.apply(Event::OpProgress { op, fraction: Some(0.64), message: "Pulling layer 3 of 5 · 84 MB of 136 MB".into() });
+}
+
+pub fn container_rename(app: &mut App) {
+    app.navigate(Route::Containers);
+    if let Some(id) = app.docker.containers.iter().find(|c| c.name == "registry").map(|c| c.id.clone()) {
+        containers::open_rename(app, &id);
+    }
+}
+
+pub fn container_bulk(app: &mut App) {
+    app.navigate(Route::Containers);
+    for c in app.docker.containers.iter().take(2) {
+        app.pages.containers.checked.insert(c.id.clone());
+    }
+    app.changed();
+}
+
+pub fn containers_empty(app: &mut App) {
+    app.apply(Event::Containers(Vec::new()));
+    app.navigate(Route::Containers);
+}
+
+pub fn containers_loading(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Connecting));
+    app.navigate(Route::Containers);
+}
+
+pub fn compose_no_config(app: &mut App) {
+    let mut list = app.docker.containers.clone();
+    let mut labels = BTreeMap::new();
+    labels.insert(Owner::COMPOSE_PROJECT_LABEL.into(), "analytics".into());
+    labels.insert(Owner::COMPOSE_SERVICE_LABEL.into(), "worker".into());
+    list.push(Container {
+        id: id("analytics-worker-1"),
+        name: "analytics-worker-1".into(),
+        image: "python:3.13-slim".into(),
+        state: ContainerState::Exited,
+        status: "Exited (0)".into(),
+        created: Some(ago(7_200)),
+        labels,
+        owner: Owner::Compose { project: "analytics".into(), service: "worker".into() },
+        ..Container::default()
+    });
+    app.apply(Event::Containers(list));
+    app.navigate(Route::Compose);
+}
+
+pub fn compose_empty(app: &mut App) {
+    let non_compose = app.docker.containers.iter().filter(|c| !matches!(c.owner, Owner::Compose { .. })).cloned().collect();
+    app.apply(Event::Containers(non_compose));
+    app.navigate(Route::Compose);
+}
+
+pub fn compose_unavailable(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.".into(),
+        hint: "Start Docker Desktop or the docker service, then try again.".into(),
+    }));
+    app.navigate(Route::Compose);
 }
 
 /// Work in progress, with a notice of something finished and something failed.
