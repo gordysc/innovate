@@ -280,6 +280,9 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
         app.palette.toggle(tx);
         return true;
     }
+    if palette::on_key(app, event, tx) {
+        return true;
+    }
     if event.is_command('r') {
         app.send(DockerCommand::Refresh);
         app.send(AspireCommand::Refresh);

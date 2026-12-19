@@ -38,6 +38,8 @@ pub fn kit(dark: bool) -> Kit {
     // The sidebar and window sit a step behind the panel, so the panel reads as the page.
     c.bg_deep = if dark { Color::srgb(0x08090b) } else { Color::srgb(0xf4f5f7) };
     c.page = c.bg_deep;
+    // The derived knob is the text colour, which is near black on a light theme's switch.
+    [c.knob, c.knob_on] = [Color::WHITE; 2];
     if !dark {
         // The derived surfaces take the accent's tint, which looks blue beside white.
         [c.layer_01, c.layer_02, c.layer_03, c.layer_04] = [0xf7f7f9, 0xf0f1f3, 0xe6e7eb, 0xd9dbe0].map(Color::srgb);

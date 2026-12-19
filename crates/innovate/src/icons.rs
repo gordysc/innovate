@@ -1,4 +1,4 @@
-//! Innovate's icons: 24-unit, stroked, after Lucide (ISC licence, see THIRD_PARTY_NOTICES.md).
+//! Innovate's icons: 24-unit, stroked, after Lucide (ISC license, see THIRD_PARTY_NOTICES.md).
 
 use rune::Icon;
 
