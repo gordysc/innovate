@@ -83,7 +83,7 @@ fn append(log: &mut AnsiLog, filter: &ConsoleFilter, line: &LogLine) {
     if filter.timestamps
         && let Some(at) = line.at
     {
-        log.push(&format!("\x1b[2m{}\x1b[0m ", at.to_zoned(TimeZone::system()).strftime("%H:%M:%S%.3f")));
+        log.push(&format!("\x1b[2m{}\x1b[0m ", at.to_zoned_datetime(TimeZone::system()).strftime("%H:%M:%S%.3f")));
     }
     if filter.resource.is_none()
         && let Some(resource) = &line.resource
