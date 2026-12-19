@@ -198,13 +198,16 @@ pub fn view(app: &App, c: &Container, k: &Kit) -> El {
         if let Some(d) = details
             && !d.raw_json.is_empty()
         {
-            let raw = d.raw_json.clone();
             head = head.child(
                 Button::new("Copy JSON")
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
                     .leading_with(|ink| icon(&icons::COPY, 13.0).color(ink))
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.copy(raw.clone(), "container JSON", tx))
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        // What's on screen, so hidden values aren't copied either.
+                        let shown = s.pages.containers.inspect.json_log.plain_text();
+                        s.copy(shown, "container JSON", tx);
+                    })
                     .build(k)
                     .key("copy-raw-json"),
             );
