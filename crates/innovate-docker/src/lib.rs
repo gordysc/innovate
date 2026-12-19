@@ -32,6 +32,9 @@ use crate::streams::{LogManager, StatsManager};
 
 const EVENT_COALESCE: Duration = Duration::from_millis(150);
 const PING_TIMEOUT: Duration = Duration::from_secs(3);
+const REFRESH_RETRY: Duration = Duration::from_secs(5);
+/// Some proxies in front of the engine refuse its events, so reopening has to be slow.
+const EVENTS_RETRY: Duration = Duration::from_secs(2);
 
 /// Starts the Docker backend on `runtime`. It runs until the returned sender is dropped.
 pub fn spawn(runtime: &Handle, events: EventSink) -> UnboundedSender<DockerCommand> {
@@ -57,6 +60,15 @@ impl ListKind {
             Self::Images => 1,
             Self::Volumes => 2,
             Self::Networks => 3,
+        }
+    }
+
+    fn alone(self) -> RefreshSet {
+        RefreshSet {
+            containers: self == Self::Containers,
+            images: self == Self::Images,
+            volumes: self == Self::Volumes,
+            networks: self == Self::Networks,
         }
     }
 
@@ -398,8 +410,15 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                     }
                     Ok(_) => {}
                     Err(reachable) => {
-                        if outcome.conn_gen == state.scheduler.conn_gen() && !reachable {
-                            break true;
+                        if outcome.conn_gen == state.scheduler.conn_gen() {
+                            if !reachable {
+                                break true;
+                            }
+                            // The engine still answers, so ask again instead of leaving the page loading.
+                            pending_refresh.merge(outcome.kind.alone());
+                            if refresh_timer.is_none() {
+                                refresh_timer = Some(Box::pin(sleep_until(Instant::now() + REFRESH_RETRY)));
+                            }
                         }
                     }
                 }
@@ -561,6 +580,7 @@ fn spawn_event_stream(docker: Docker, initial_since: i64, tx: UnboundedSender<Ev
 
             // Probe reachability off the command loop before deciding whether to reopen or reconnect.
             if timeout(PING_TIMEOUT, docker.ping()).await.is_ok_and(|r| r.is_ok()) {
+                sleep(EVENTS_RETRY).await;
                 since = Timestamp::now().as_second().max(since);
                 if tx.send(EventStreamMsg::Reconnected).is_err() {
                     return;
