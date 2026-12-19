@@ -8,17 +8,19 @@ issue first so we can agree on the shape.
 1. Install [Rust](https://rustup.rs). The right toolchain installs itself.
 2. On Linux, install the window system headers: `sudo apt install libxkbcommon-dev libwayland-dev` on
    Debian and Ubuntu, or your distribution's equivalent.
-3. `cargo run -p innovate -- --demo` runs the app with made-up data. You don't need Docker or .NET.
+3. `make app/demo` runs the app with made-up data. You don't need Docker or .NET.
+
+`make` lists everyday commands, and `make check/help` shows one section. Each prints the command it
+runs, so you can also run that yourself.
 
 [AGENTS.md](AGENTS.md) explains how the code is laid out, how to see your work, and the rules it
 follows. It's short, and it's for people too.
 
-The user and architecture docs live in `docs/` (`npm ci && npm run build` inside `docs/`) and publish
-to [gordysc.github.io/innovate](https://gordysc.github.io/innovate/).
+The user and architecture docs live in `docs/` (`make docs/dev` to work on them) and publish to [gordysc.github.io/innovate](https://gordysc.github.io/innovate/).
 
 ## Send a pull request
 
-- Run the checks at the end of AGENTS.md.
+- Run `make check/all`.
 - Title it as a [Conventional Commit](https://www.conventionalcommits.org), such as
   `fix(logs): keep the scroll position when filtering`. Pull requests are squashed, so the title
   becomes the commit.
@@ -28,7 +30,7 @@ to [gordysc.github.io/innovate](https://gordysc.github.io/innovate/).
 ## Tests against real tools
 
 Mark a test that needs Docker or an AppHost `#[ignore]`, so the usual run passes anywhere, and run it
-with `cargo test --workspace -- --ignored`. It may only touch objects it creates.
+with `make check/live`. It may only touch objects it creates.
 
 ## Release
 

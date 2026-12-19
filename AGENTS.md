@@ -22,7 +22,7 @@ The UI never does IO, and a backend never touches the UI.
 - `pages/`: one module each, with `State`, `view`, `sync` and (optionally) `watches`. See
   `pages/mod.rs` for the contract and `pages/containers.rs` for the pattern to follow.
 - `ui/widgets.rs`: shared pieces. Look here before building one. `ui/dialogs.rs` has `Confirm`,
-  which every destructive action goes through with `App::ask`.
+  which every destructive action goes through with `App::ask`. `ui/chart.rs` draws every line chart.
 - `theme.rs`: colours by meaning. Never write a colour literal in a page. `Tone` maps every kind of
   status to one set of colours, and a status always has words beside its colour.
 - `demo.rs`: a made-up machine that every page must look right with. `demo/engine.rs` answers its
@@ -40,6 +40,8 @@ cargo run -p innovate -- --snap out.png --scene containers --theme dark --size 1
 cargo run -p innovate -- --tree --scene containers    # the same as text
 cargo run -p innovate                                 # the real thing
 ```
+
+The [Makefile](Makefile) wraps these and more; `make` lists them.
 
 Look at a snapshot of every page you change, in light and dark, at 1280x800 and 860x520.
 
@@ -62,6 +64,8 @@ come and go need a `.key()`; menus and dialogs push themselves onto `ui.layer`.
 - UI text is sentence case, plain and short. Buttons name what they do.
 
 ## Before you push
+
+`make check/all`, which runs:
 
 ```sh
 cargo fmt --all --check

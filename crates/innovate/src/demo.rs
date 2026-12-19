@@ -73,16 +73,24 @@ pub fn events() -> Vec<Event> {
                 ..AppHost::default()
             },
         ]),
+        Event::Doctor(doctor()),
+        Event::Integrations(demo_integrations()),
+    ]);
+    events.extend(session());
+    events
+}
+
+/// What the running AppHost reports about itself.
+fn session() -> Vec<Event> {
+    let path = || SHOP.to_owned();
+    vec![
         Event::Resources { path: path(), resources: resources() },
         Event::ConsoleLines { source: LogSource::AppHost(path()), reset: true, lines: console() },
         Event::Logs { path: path(), reset: true, entries: logs() },
         Event::Spans { path: path(), reset: true, spans: spans() },
         Event::Instruments { path: path(), instruments: instruments() },
         Event::Metric { path: path(), data: metric(&instruments()[0], 900) },
-        Event::Doctor(doctor()),
-        Event::Integrations(demo_integrations()),
-    ]);
-    events
+    ]
 }
 
 // Scenes

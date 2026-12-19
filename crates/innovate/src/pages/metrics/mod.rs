@@ -8,8 +8,7 @@ use innovate_core::format;
 use innovate_core::telemetry::{Instrument, InstrumentId, InstrumentKind, MetricData};
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, LineChart, SegmentedControl, Select, SelectAppearance, SelectOption, SelectState, TextInput,
-    natural_cmp,
+    Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, SelectState, TextInput, natural_cmp,
 };
 
 use self::data::{
@@ -21,6 +20,7 @@ use crate::app::{App, Route, Watches};
 use crate::icons;
 use crate::pages::logs::resolve_telemetry_resource;
 use crate::theme;
+use crate::ui::chart::Chart;
 use crate::ui::widgets;
 use crate::ui::{PageView, Ui};
 
@@ -70,7 +70,7 @@ pub struct State {
     pub attr_filters: BTreeMap<String, String>,
     pub attr_pickers: HashMap<String, SelectState>,
     pub paused: bool,
-    pub chart_hover: Option<usize>,
+    pub chart_hover: Option<f32>,
     /// Shows every row of the values table.
     pub all_rows: bool,
     pub groups: Vec<ResourceGroup>,
@@ -238,9 +238,6 @@ pub fn sync(app: &mut App) {
             histogram_mode: page.histogram_mode,
         };
         page.plot = build_metric_plot(inst, metric_data, &page.attr_filters, &view);
-        if page.chart_hover.is_some_and(|i| i >= page.plot.labels.len()) {
-            page.chart_hover = None;
-        }
     } else {
         page.facets.clear();
         page.plot = MetricPlot::default();
@@ -730,15 +727,12 @@ fn chart_card(app: &App, inst: &Instrument, ui: &Ui) -> El {
     };
 
     let unit_axis = unit.clone();
-    let mut chart = LineChart::new("metric-line-chart")
-        .label(inst.id.name.clone())
-        .labels(plot.labels.clone())
+    let marks = if ui.room(app, false) < 700.0 { 4 } else { 6 };
+    let mut chart = Chart::spaced("metric-line-chart", inst.id.name.clone(), &plot.labels, marks)
         .height(chart_h)
-        .max_x_labels(if ui.room(app, false) < 700.0 { 4 } else { 6 })
         .hovered(page.chart_hover)
-        .on_hover(|s: &mut App, idx| s.pages.metrics.chart_hover = idx)
-        .format(move |v| {
-            let fv = f64::from(v);
+        .on_hover(|s: &mut App, at| s.pages.metrics.chart_hover = at)
+        .format(move |fv| {
             if is_count {
                 format_compact_number(fv)
             } else if is_rate {
@@ -749,7 +743,7 @@ fn chart_card(app: &App, inst: &Instrument, ui: &Ui) -> El {
         });
 
     for (i, s) in plot.series.iter().enumerate() {
-        chart = chart.series_colored(s.name.clone(), s.values.clone(), palette[i % palette.len()]);
+        chart = chart.line(s.name.clone(), s.values.clone(), palette[i % palette.len()]);
     }
 
     widgets::card(k).key("metric-chart-card").w_full().padding(14.0).gap(12.0).child(summary).child(chart.build(k))

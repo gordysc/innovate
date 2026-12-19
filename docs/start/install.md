@@ -33,15 +33,26 @@ Innovate is written for Linux, macOS, and Windows. To build it yourself:
    ```
 
    Use your distribution's equivalent development packages outside Debian and Ubuntu.
-3. Clone the repository and build a release binary:
+3. Clone the repository:
 
    ```sh
    git clone https://github.com/gordysc/innovate.git
    cd innovate
-   cargo build --release -p innovate
    ```
 
-The compiled binary is written to `target/release/innovate` (or `target\release\innovate.exe` on Windows). You can also run it directly with `cargo run --release -p innovate`.
+Then pick what you want:
+
+| Command | What it does |
+| --- | --- |
+| `make app/run` | Builds Innovate and runs it, with nothing to install |
+| `make app/install` | Builds it and adds it to your app launcher, for you alone |
+| `make package/build` | Builds installers for your system into `dist/` |
+
+`make` on its own lists every command.
+
+On Linux, `make app/install` puts the app, its icon and its launcher entry under `~/.local`; add `PREFIX=/some/where` to choose another place. On macOS it puts `Innovate.app` in `~/Applications`. It prints what it installed, and deleting those files uninstalls it.
+
+Without `make`, as on most Windows machines, run `cargo build --release -p innovate`. The app is then at `target/release/innovate` (`target\release\innovate.exe` on Windows).
 
 ## Requirements for live tools
 

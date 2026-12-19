@@ -83,8 +83,11 @@ innovate --demo
 ```sh
 git clone https://github.com/gordysc/innovate
 cd innovate
-cargo run --release -p innovate
+make app/run       # build it and run it, with nothing to install
+make app/install   # or add it to your app launcher, without an installer
 ```
+
+`make` on its own lists everything else. No `make`? `cargo run --release -p innovate` works anywhere.
 
 You need [Rust](https://rustup.rs). On Linux you also need the `libxkbcommon` and `libwayland`
 development packages. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
