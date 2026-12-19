@@ -12,3 +12,7 @@ pub fn view(_app: &App, ui: &mut Ui) -> PageView {
 }
 
 pub fn watches(_app: &App, _want: &mut Watches) {}
+
+pub fn show_for_resource(app: &mut App, _name: &str) {
+    app.navigate(crate::app::Route::Metrics);
+}
