@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/gordysc/innovate/actions/workflows/ci.yml/badge.svg)](https://github.com/gordysc/innovate/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/gordysc/innovate)](https://github.com/gordysc/innovate/releases/latest)
-[![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
 
@@ -51,8 +51,9 @@ Get the latest build from [Releases](https://github.com/gordysc/innovate/release
 | --- | --- | --- |
 | Debian, Ubuntu | `.deb` | `sudo apt install ./innovate*.deb` |
 | Other Linux | `.AppImage` | Make it executable and run it. A `.tar.gz` is there too. |
-| macOS 13 and newer | `.dmg` | Not notarised yet: open it once, then allow it in System Settings under Privacy & Security. |
-| Windows 10 and newer | `.exe` installer or `.zip` | Not signed yet: choose More info, then Run anyway. |
+
+There are no ready-made macOS or Windows packages yet. The app is written for both, so
+[build it](#build-it) there.
 
 `SHA256SUMS` has the checksums, and `gh attestation verify <file> -R gordysc/innovate` proves a file
 was built here.

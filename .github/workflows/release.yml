@@ -1,10 +1,16 @@
 name: Release
 
 # Push a tag such as v0.1.0 to publish. Run by hand to build the packages without publishing.
+# macOS and Windows runners cost more, so only a run by hand that asks for them uses them.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      macos_and_windows:
+        description: Build for macOS and Windows instead of Linux (costlier runners)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,13 +27,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The oldest Ubuntu offered, so the binaries run on older distributions too.
-          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, formats: "deb,appimage,tar-gz" }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, formats: "deb,appimage,tar-gz" }
-          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, formats: "dmg,app-zip" }
-          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin, formats: "dmg,app-zip" }
-          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, formats: "win-setup,win-zip" }
+        # ubuntu-22.04 is the oldest offered, so the binaries run on older distributions too.
+        include: >-
+          ${{ fromJSON(inputs.macos_and_windows && '[
+            {"name":"macos-arm64","os":"macos-latest","target":"aarch64-apple-darwin","formats":"dmg,app-zip"},
+            {"name":"macos-x64","os":"macos-latest","target":"x86_64-apple-darwin","formats":"dmg,app-zip"},
+            {"name":"windows-x64","os":"windows-latest","target":"x86_64-pc-windows-msvc","formats":"win-setup,win-zip"}
+          ]' || '[
+            {"name":"linux-x64","os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","formats":"deb,appimage,tar-gz"},
+            {"name":"linux-arm64","os":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","formats":"deb,appimage,tar-gz"}
+          ]') }}
     steps:
       - uses: actions/checkout@v7
 
