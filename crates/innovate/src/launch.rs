@@ -40,6 +40,20 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("palette", demo::palette),
     ("palette-search", demo::palette_search),
     ("settings-notices", demo::settings_notices),
+    ("projects-missing-tools", demo::projects_missing_tools),
+    ("projects-empty", demo::projects_empty),
+    ("projects-loading", demo::projects_loading),
+    ("projects-starting", demo::projects_starting),
+    ("projects-new-dialog", demo::projects_new_dialog),
+    ("projects-integration-dialog", demo::projects_integration_dialog),
+    ("projects-discover-dialog", demo::projects_discover_dialog),
+    ("resources-graph", demo::resources_graph),
+    ("resources-inspector", demo::resources_inspector),
+    ("resources-graph-inspector", demo::resources_graph_inspector),
+    ("resources-empty", demo::resources_empty),
+    ("resources-starting", demo::resources_starting),
+    ("resources-failed", demo::resources_failed),
+    ("resources-loading", demo::resources_loading),
 ];
 
 pub fn spec() -> AppSpec<App> {
