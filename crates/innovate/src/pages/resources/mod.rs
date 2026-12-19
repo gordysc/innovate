@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 
-use innovate_core::aspire::{Condition, Resource, ResourceCommand, ResourceHealth};
+use innovate_core::aspire::{Condition, Relationship, Resource, ResourceCommand, ResourceHealth};
 use innovate_core::{AspireCommand, format};
 use rune::{Align, El, Icon, PointerPress, TextEdit, Tx, el, icon, row, text};
 use rune_kit::{
@@ -82,6 +82,9 @@ pub struct TableRowEntry {
     pub open: Option<bool>,
 }
 
+/// A resource's name, display name and relationships: all that the graph's layout depends on.
+type GraphInput = (String, String, Vec<Relationship>);
+
 pub struct State {
     pub mode: Mode,
     pub table: TableState,
@@ -101,8 +104,9 @@ pub struct State {
     menu: Option<(String, PointerPress)>,
     /// Flattened tree rows for the table.
     pub rows: Vec<TableRowEntry>,
-    /// Cached layered layout for the filtered graph.
+    /// Cached layered layout for the filtered graph, and what it was built from.
     pub graph_layout: GraphLayout,
+    graph_inputs: Vec<GraphInput>,
     pub graph_camera: Camera,
     pub graph_auto_fit: bool,
     pub graph_viewport: [f32; 2],
@@ -127,6 +131,7 @@ impl Default for State {
             menu: None,
             rows: Vec::new(),
             graph_layout: GraphLayout::default(),
+            graph_inputs: Vec::new(),
             graph_camera: Camera::default(),
             graph_auto_fit: true,
             graph_viewport: [0.0, 0.0],
@@ -181,9 +186,11 @@ pub fn sync(app: &mut App) {
     page.rows = build_nested_rows(resources, &matching, &page.collapsed, sort.as_ref().map(|(c, d)| (c.as_str(), *d)));
 
     let graph_resources: Vec<&Resource> = matching.iter().map(|&i| &resources[i]).collect();
-    let next_layout = graph::build_layout_for_resources(&graph_resources);
-    if next_layout != page.graph_layout {
-        page.graph_layout = next_layout;
+    // Laying out is far dearer than comparing, and this runs on every tick.
+    let inputs = graph_resources.iter().map(|r| (r.name.clone(), r.display_name.clone(), r.relationships.clone())).collect();
+    if page.graph_inputs != inputs {
+        page.graph_layout = graph::build_layout_for_resources(&graph_resources);
+        page.graph_inputs = inputs;
         if page.graph_auto_fit && page.graph_viewport[0] > 0.0 && page.graph_viewport[1] > 0.0 {
             page.graph_camera =
                 layout::fit_camera(page.graph_layout.width, page.graph_layout.height, page.graph_viewport[0], page.graph_viewport[1], 32.0);
@@ -372,7 +379,7 @@ pub fn is_destructive_command(cmd: &ResourceCommand) -> bool {
 }
 
 pub fn run_command(app: &mut App, resource_name: &str, cmd: &ResourceCommand) {
-    if !cmd.enabled {
+    if !cmd.enabled || app.busy(resource_name).is_some() {
         return;
     }
     let Some(path) = app.aspire.selected.clone() else { return };
@@ -743,12 +750,13 @@ fn row_menu(app: &App, ui: &mut Ui, table: El) -> El {
         context_menu("resource-menu", table, target.map(|(_, press)| *press)).on_close(|s: &mut App| s.pages.resources.menu = None);
 
     if let Some(r) = resource {
+        let is_busy = app.busy(&r.name).is_some();
         for cmd in &r.commands {
             let res_name = r.name.clone();
             let command = cmd.clone();
             let danger = is_destructive_command(cmd);
             let mut item = MenuItem::new(cmd.display_name.clone()).icon(command_icon(&cmd.name)).danger(danger);
-            if cmd.enabled {
+            if cmd.enabled && !is_busy {
                 item = item.on_select(move |s: &mut App| {
                     s.pages.resources.menu = None;
                     run_command(s, &res_name, &command);
