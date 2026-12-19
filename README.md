@@ -17,6 +17,11 @@ you can follow a failing request from its trace, to its logs, to the container i
 small native app for Linux, macOS and Windows, written in Rust and drawn on the GPU with
 [Rune](https://github.com/anomalyco/rune). There's no browser inside it, no account and no telemetry.
 
+> [!NOTE]
+> Innovate is being built in the open and has no release yet. The window runs with made-up data
+> (`--demo`); the [Docker](https://github.com/gordysc/innovate/issues/1) and
+> [Aspire](https://github.com/gordysc/innovate/issues/2) backends are on their way.
+
 ## What it does
 
 **Aspire**

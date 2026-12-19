@@ -24,8 +24,8 @@ follows. It's short, and it's for people too.
 
 ## Tests against real tools
 
-Some tests need Docker or an AppHost and are skipped by default. `cargo test -- --ignored` runs them.
-They only touch objects they create.
+Mark a test that needs Docker or an AppHost `#[ignore]`, so the usual run passes anywhere, and run it
+with `cargo test --workspace -- --ignored`. It may only touch objects it creates.
 
 ## Release
 
