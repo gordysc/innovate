@@ -461,7 +461,7 @@ pub fn view(app: &App, ui: &mut Ui) -> PageView {
     });
 
     let mut pv = PageView::new(Route::Logs.title(), body);
-    if !subtitle.is_empty() {
+    if !subtitle.is_empty() && ui.room(app, page.open.is_some()) >= 340.0 {
         pv = pv.subtitle(subtitle);
     }
 
