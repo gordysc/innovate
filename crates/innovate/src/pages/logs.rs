@@ -808,7 +808,7 @@ fn at(app: &App, row: usize) -> Option<&LogEntry> {
 
 fn cell(e: &LogEntry, column: &str, k: &Kit) -> Cell {
     match column {
-        "time" => Cell::text(e.at.to_zoned(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string()).mono().muted(),
+        "time" => Cell::text(e.at.to_zoned_datetime(TimeZone::system()).strftime("%H:%M:%S%.3f").to_string()).mono().muted(),
         "level" => Cell::el(widgets::severity(k, e.severity)),
         "resource" => Cell::el(
             row()
@@ -855,7 +855,7 @@ fn inspector(app: &App, k: &Kit) -> Option<El> {
         );
     }
 
-    let time_full = entry.at.to_zoned(TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let time_full = entry.at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S%.3f").to_string();
     let title = if entry.source.is_empty() { entry.resource.clone() } else { entry.source.clone() };
     let subtitle = format!("{} · {time_full}", entry.resource);
 

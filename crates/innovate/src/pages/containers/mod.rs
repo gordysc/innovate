@@ -936,7 +936,7 @@ fn stats(app: &App, c: &Container, k: &Kit) -> El {
         return widgets::empty(k, &icons::METRICS, "No samples yet", detail, None);
     };
     let labels: Vec<String> =
-        history.iter().map(|s| s.at.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M:%S").to_string()).collect();
+        history.iter().map(|s| s.at.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M:%S").to_string()).collect();
     let chart = |key: &str, series: &[(&str, fn(&innovate_core::docker::StatsSample) -> f64)], show: fn(f64) -> String| {
         let mut chart =
             LineChart::new(key).label(key).labels(labels.clone()).height(96.0).max_x_labels(4).format(move |v| show(f64::from(v)));
