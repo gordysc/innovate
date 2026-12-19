@@ -1,0 +1,32 @@
+[package]
+name = "innovate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "One native window for your Aspire apps and everything Docker."
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+innovate-core.workspace = true
+innovate-docker.workspace = true
+innovate-aspire.workspace = true
+jiff.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[features]
+# Keeps Rune's headless CLI (--snap, --tree, --script) in release builds.
+tooling = ["rune/tooling"]
+
+[dev-dependencies]
+tempfile.workspace = true

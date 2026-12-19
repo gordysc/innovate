@@ -1,0 +1,115 @@
+//! Starts the app: arguments, logging, the window and the backends behind it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use innovate_core::{Event, EventSink};
+use jiff::Timestamp;
+use rune::{AppHandle, AppSpec, Chrome};
+
+use crate::app::{App, Route, color_scheme};
+use crate::backend::Backend;
+use crate::{demo, store, theme, ui};
+
+const APP_ID: &str = "dev.innovate.Innovate";
+const SIZE: (f32, f32) = (1280.0, 800.0);
+const FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/Geist.ttf"), include_bytes!("../assets/fonts/GeistMono.ttf")];
+
+/// States worth a snapshot, for `--scene` and the tests.
+pub const SCENES: &[(&str, fn(&mut App))] = &[
+    ("overview", |s| s.navigate(Route::Overview)),
+    ("projects", |s| s.navigate(Route::Projects)),
+    ("resources", |s| s.navigate(Route::Resources)),
+    ("console", |s| s.navigate(Route::Console)),
+    ("logs", |s| s.navigate(Route::Logs)),
+    ("traces", |s| s.navigate(Route::Traces)),
+    ("metrics", |s| s.navigate(Route::Metrics)),
+    ("containers", |s| s.navigate(Route::Containers)),
+    ("compose", |s| s.navigate(Route::Compose)),
+    ("images", |s| s.navigate(Route::Images)),
+    ("volumes", |s| s.navigate(Route::Volumes)),
+    ("networks", |s| s.navigate(Route::Networks)),
+    ("settings", |s| s.navigate(Route::Settings)),
+    ("container-details", |s| demo::open_container(s, crate::pages::containers::Tab::Details)),
+    ("container-logs", |s| demo::open_container(s, crate::pages::containers::Tab::Logs)),
+    ("container-stats", |s| demo::open_container(s, crate::pages::containers::Tab::Stats)),
+    ("activity", demo::activity),
+];
+
+pub fn spec() -> AppSpec<App> {
+    AppSpec {
+        min_size: Some((860.0, 520.0)),
+        scenes: SCENES,
+        fonts: FONTS,
+        families: ("Geist", "Geist Mono"),
+        on_key: Some(ui::on_key),
+        ..AppSpec::new("Innovate", SIZE, || demo::app(Backend::Null), ui::view)
+    }
+}
+
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("INNOVATE_LOG").unwrap_or_else(|_| "warn,innovate=info".into()))
+        .with_writer(std::io::stderr)
+        .init();
+
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
+    // Snapshots show the demo, so they look the same on every machine.
+    if rune::is_headless() || std::env::args().any(|a| a == "--demo") {
+        return rune::App::new(spec()).chrome(chrome).run();
+    }
+
+    rune::set_app_id(APP_ID);
+    let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!(%error, "could not start the background runtime");
+            std::process::exit(1);
+        }
+    };
+
+    let path = store::settings_path();
+    let settings = path.as_deref().map(store::load).unwrap_or_default();
+    let scheme = color_scheme(settings.appearance);
+
+    // The backends need the window's handle, and the window needs the backends' senders, so
+    // events wait here until the window is up.
+    let (events, mut waiting) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    let sink: EventSink = Arc::new(move |event| drop(events.send(event)));
+    let docker = innovate_docker::spawn(runtime.handle(), Arc::clone(&sink));
+    let aspire = innovate_aspire::spawn(runtime.handle(), sink);
+
+    let app = spec().with_init(move || {
+        let mut app = App::new(settings, Backend::Live { docker, aspire }, Timestamp::now());
+        app.settings_path = path;
+        app
+    });
+    let handle: AppHandle<App> = app.handle();
+    let clock = handle.clone();
+    runtime.spawn(async move {
+        while let Some(event) = waiting.recv().await {
+            // One update for everything that's arrived, so a burst costs one frame.
+            let mut batch = vec![event];
+            while let Ok(event) = waiting.try_recv() {
+                batch.push(event);
+            }
+            handle.update(move |s, _| batch.into_iter().for_each(|event| s.apply(event)));
+        }
+    });
+    runtime.spawn(async move {
+        let mut seconds = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            seconds.tick().await;
+            clock.update(|s, _| s.tick(Timestamp::now()));
+        }
+    });
+
+    app.chrome(chrome).color_scheme(scheme).run();
+    // Backends may be mid-request; nothing they're doing is worth waiting for.
+    runtime.shutdown_background();
+}
+
+/// The kit the window is drawn with, for tests.
+pub fn kit(dark: bool) -> rune_kit::Kit {
+    theme::kit(dark)
+}
