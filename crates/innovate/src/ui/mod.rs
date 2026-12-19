@@ -143,7 +143,7 @@ fn sidebar(app: &App, ui: &mut Ui) -> El {
     let build = |row: SidebarRow, route: Route| row.build(k).key(format!("nav-{route:?}"));
 
     let aspire = &app.aspire;
-    let visible = aspire.resources.iter().filter(|r| !r.hidden).count();
+    let visible = aspire.resources.iter().filter(|r| app.settings.shows(r)).count();
     let resources = if aspire.failing() > 0 {
         failed(nav(Route::Resources, &icons::RESOURCES), aspire.failing())
     } else {

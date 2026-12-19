@@ -306,7 +306,7 @@ pub fn sync(app: &mut App) {
 
     // Collect distinct telemetry resource names and attribute keys.
     let mut resource_set = BTreeSet::new();
-    for r in app.aspire.resources.iter().filter(|r| !r.hidden) {
+    for r in app.aspire.resources.iter().filter(|r| !r.hidden && !r.is_parameter()) {
         resource_set.insert(r.display_name.clone());
     }
     let mut key_set = BTreeSet::new();

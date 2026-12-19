@@ -814,6 +814,14 @@ fn resources() -> Vec<Resource> {
         ]),
         ..base(name, "Project", state)
     };
+    let parameter = |name: &str, state: &str| Resource {
+        name: name.into(),
+        display_name: name.into(),
+        kind: "Parameter".into(),
+        state: state.into(),
+        source: format!("Parameters:{name}"),
+        ..Resource::default()
+    };
     vec![
         contained("cache-ybrunmvh", "docker.io/library/redis:8.2", 40_213),
         contained("postgres-kqzmwtdp", "docker.io/library/postgres:17.6", 40_214),
@@ -835,6 +843,8 @@ fn resources() -> Vec<Resource> {
         Resource { exit_code: Some(0), health: None, stopped: Some(ago(2_500)), ..project("migrations-aqwhdmzs", "migrations", "Finished", 0, &["shopdb"]) },
         Resource { exit_code: Some(134), health: None, stopped: Some(ago(2_490)), ..project("recommender-uytbnwel", "recommender", "Exited", 0, &["catalog-api"]) },
         Resource { hidden: true, ..base("aspire-dashboard", "Executable", "Running") },
+        parameter("postgres-password", "Running"),
+        parameter("stripe-api-key", "Running"),
     ]
 }
 
@@ -1280,6 +1290,29 @@ pub fn logs_unavailable(app: &mut App) {
         reason: "Could not reach the Aspire dashboard telemetry endpoint on https://localhost:17143. Check that the AppHost is running."
             .into(),
     });
+}
+
+pub fn metrics_unavailable(app: &mut App) {
+    app.navigate(Route::Metrics);
+    app.apply(Event::MetricsUnavailable {
+        path: SHOP.into(),
+        reason: "Innovate can't read metrics from this version of Aspire yet. Look for an Innovate update, or open the AppHost's dashboard to see them. (Schema 99: no such column: end_time.)"
+            .into(),
+    });
+}
+
+/// Parameters among the resources, one of them still waiting for its value.
+pub fn resources_parameters(app: &mut App) {
+    app.settings.show_parameters = true;
+    if let Some(r) = app.aspire.resources.iter_mut().find(|r| r.name == "stripe-api-key") {
+        r.state = "ValueMissing".into();
+    }
+    app.navigate(Route::Resources);
+}
+
+pub fn console_picker(app: &mut App) {
+    app.navigate(Route::Console);
+    app.pages.console.resource_picker.open();
 }
 
 pub fn trace_waterfall(app: &mut App) {

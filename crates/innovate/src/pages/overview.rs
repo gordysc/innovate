@@ -125,7 +125,7 @@ pub fn sync(app: &mut App) {
     let problems = collect_problems(app);
     let stats = aggregate_stats(&app.docker);
     let busiest = busiest_containers(&app.docker, 5);
-    let conditions = count_conditions(&app.aspire.resources, app.settings.show_hidden_resources);
+    let conditions = count_conditions(app.aspire.resources.iter().filter(|r| app.settings.shows(r)));
     let page = &mut app.pages.overview;
     page.problems = problems;
     page.stats = stats;
@@ -163,7 +163,7 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
         .aspire
         .resources
         .iter()
-        .filter(|r| (app.settings.show_hidden_resources || !r.hidden) && matches!(r.condition(), Condition::Failed | Condition::Degraded))
+        .filter(|r| app.settings.shows(r) && matches!(r.condition(), Condition::Failed | Condition::Degraded))
         .collect();
     resources.sort_by(|a, b| a.condition().cmp(&b.condition()).then_with(|| natural_cmp(&a.display_name, &b.display_name)));
     for r in resources {
@@ -266,9 +266,9 @@ fn container_problem_detail(c: &Container) -> (Tone, String) {
     }
 }
 
-pub fn count_conditions(resources: &[Resource], show_hidden: bool) -> ConditionCounts {
+pub fn count_conditions<'a>(resources: impl Iterator<Item = &'a Resource>) -> ConditionCounts {
     let mut counts = ConditionCounts::default();
-    for r in resources.iter().filter(|r| show_hidden || !r.hidden) {
+    for r in resources {
         match r.condition() {
             Condition::Healthy => counts.healthy += 1,
             Condition::Pending => counts.pending += 1,

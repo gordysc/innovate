@@ -70,7 +70,7 @@ Structured logs, traces, and metrics come from the running AppHost's dashboardâ€
 
 1. **Wait for the AppHost to finish starting.** Telemetry starts after `aspire describe --include-hidden` reports the hidden `aspire-dashboard` resource with its URL and API key.
 2. **Check HTTPS development certificates.** Run **Aspire Doctor** in [Settings](/guides/settings) and follow any fix hints for `dev-certs` (such as trusting the HTTPS dev certificate). Note that Innovate accepts self-signed certificates for loopback dashboard addresses (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`), but non-loopback dashboard URLs require a trusted certificate.
-3. **Metrics show "No metrics yet" or a schema error.** Metrics are read from `~/.aspire/dashboard/runs/<RunId>/dashboard.db`. Make sure the selected AppHost is running and has emitted at least one metric point. If an Aspire update changes the SQLite schema incompatibly, Innovate reports the unrecognized schema version number in the page banner.
+3. **Metrics show "No metrics yet" or a schema error.** Metrics are read from `~/.aspire/dashboard/runs/<RunId>/dashboard.db`. Make sure the selected AppHost is running and has emitted at least one metric point. If an Aspire update changes how metrics are stored, the page says so and names the schema version. Logs and traces still work; look for an Innovate update.
 4. **Telemetry stopped after an AppHost restart.** Innovate resets console lines, structured logs, traces, and metrics whenever an AppHost restarts with a new PID or dashboard URL. If the stream stays blank, press <kbd>Ctrl</kbd>+<kbd>R</kbd> (<kbd>Cmd</kbd>+<kbd>R</kbd> on macOS) to reload Aspire state.
 
 ## Diagnostics and debug logs

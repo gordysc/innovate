@@ -8,7 +8,7 @@ use std::time::Duration;
 use innovate_core::aspire::AppHost;
 use innovate_core::telemetry::{Instrument, InstrumentId, InstrumentKind, MetricData, MetricPoint, MetricSeries, MetricValue};
 use innovate_core::{Event, EventSink};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -16,12 +16,11 @@ use tokio::sync::watch;
 use crate::resources::DashboardInfo;
 use crate::tools::home_dir;
 
-/// Dashboard SQLite schema versions tested against this reader.
-pub const KNOWN_SCHEMA_VERSIONS: &[i64] = &[18];
+/// Dashboard SQLite schema versions tested against this reader: Aspire 13.6 and Aspire 17.
+pub const KNOWN_SCHEMA_VERSIONS: &[i64] = &[18, 31];
 
 /// `.NET DateTime.Ticks` value of `1970-01-01T00:00:00Z`.
 pub const DOTNET_UNIX_EPOCH_TICKS: i64 = 621_355_968_000_000_000;
-const TICKS_PER_SECOND: i64 = 10_000_000;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum skew between `aspire-dashboard`'s start time and `run.json`'s `StartedAtUtc` for a run
 /// to be treated as the confirmed current run.
@@ -174,12 +173,122 @@ pub fn load_metric_data(db_path: &Path, id: &InstrumentId, seconds: u32, now: Ti
 }
 
 fn schema_error(version: Option<i64>, err: &rusqlite::Error) -> String {
+    // SQLite's own words. The error's `Display` would add the whole query.
+    let cause = match err {
+        rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
+        other => other.to_string(),
+    };
     match version {
-        Some(v) if !KNOWN_SCHEMA_VERSIONS.contains(&v) => {
-            format!("Dashboard metrics database uses schema version {v}, which isn't supported yet: {err}")
+        Some(v) if KNOWN_SCHEMA_VERSIONS.contains(&v) => format!("Couldn't read this AppHost's metrics: {cause}."),
+        version => {
+            let version = version.map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+            format!(
+                "Innovate can't read metrics from this version of Aspire yet. Look for an Innovate update, or open the AppHost's dashboard to see them. (Schema {version}: {cause}.)"
+            )
         }
-        None => format!("Dashboard metrics database schema is unrecognized: {err}"),
-        Some(_) => format!("Couldn't read metrics database: {err}"),
+    }
+}
+
+/// How a dashboard writes down when a point began and ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PointTimes {
+    /// .NET ticks, up to Aspire 13.6.
+    Ticks,
+    /// Nanoseconds since 1970, from Aspire 17.
+    UnixNanos,
+}
+
+impl PointTimes {
+    /// Asks the table itself, since previews between two releases have schema versions of their own.
+    fn of(conn: &Connection) -> Result<Self, rusqlite::Error> {
+        let nanos = "SELECT EXISTS (SELECT 1 FROM pragma_table_info('telemetry_metric_points') WHERE name = 'end_time_unix_nano')";
+        Ok(if conn.query_row(nanos, [], |row| row.get(0))? { Self::UnixNanos } else { Self::Ticks })
+    }
+
+    fn columns(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Ticks => ("start_time_ticks", "end_time_ticks"),
+            Self::UnixNanos => ("start_time_unix_nano", "end_time_unix_nano"),
+        }
+    }
+
+    fn read(self, stored: i64) -> Timestamp {
+        match self {
+            Self::Ticks => ticks_to_timestamp(stored),
+            Self::UnixNanos => Timestamp::from_nanosecond(i128::from(stored)).unwrap_or(Timestamp::UNIX_EPOCH),
+        }
+    }
+
+    fn write(self, at: Timestamp) -> i64 {
+        match self {
+            Self::Ticks => timestamp_to_ticks(at),
+            Self::UnixNanos => i64::try_from(at.as_nanosecond()).unwrap_or(i64::MAX),
+        }
+    }
+}
+
+/// The query for one dimension's points since `?2`, oldest first. The last point before that is read
+/// too: a counter's first increase inside the window is measured from it.
+fn points_query(times: PointTimes, version: Option<i64>) -> String {
+    let (start, end) = times.columns();
+    // Schema 31 indexes the minute a point ended in, and not the exact time. Going by the minute
+    // first keeps each poll quick after hours of points.
+    let (before, newest, since) = if version == Some(31) {
+        (
+            "AND end_time_bucket <= ?2 / 60000000000",
+            "end_time_bucket DESC,",
+            "AND end_time_bucket >= coalesce((SELECT end_time_bucket FROM telemetry_metric_points
+                                               WHERE dimension_id = ?1 AND end_time_bucket <= ?2 / 60000000000 AND end_time_unix_nano < ?2
+                                               ORDER BY end_time_bucket DESC LIMIT 1), 0)",
+        )
+    } else {
+        ("", "", "")
+    };
+    format!(
+        "SELECT point_type, {start}, {end},
+                integer_value, double_value, histogram_sum, histogram_count,
+                bucket_counts, explicit_bounds, repeat_count
+         FROM telemetry_metric_points
+         WHERE dimension_id = ?1 {since}
+           AND ({end} >= ?2
+                OR point_id = (SELECT point_id FROM telemetry_metric_points
+                               WHERE dimension_id = ?1 {before} AND {end} < ?2
+                               ORDER BY {newest} {end} DESC, point_id DESC LIMIT 1))
+         ORDER BY {start} ASC, {end} ASC, point_id ASC"
+    )
+}
+
+/// OpenTelemetry's "delta" temporality, where each point holds only what was added since the last.
+const DELTA: i64 = 1;
+
+/// Adds up points that each hold only what's new, since the rest of the app expects running totals.
+/// Totals start from the first point read.
+fn accumulate(points: &mut Vec<MetricPoint>) {
+    // A point sent again replaces the one before it, and points can arrive out of order.
+    points.sort_by_key(|p| p.end);
+    points.reverse();
+    points.dedup_by_key(|p| p.end);
+    points.reverse();
+
+    let mut total: Option<MetricValue> = None;
+    for point in points {
+        point.start = point.start.min(point.end);
+        let sum = match (total.take(), &point.value) {
+            (Some(MetricValue::Number(total)), MetricValue::Number(new)) => MetricValue::Number(total + new * f64::from(point.reports)),
+            (
+                Some(MetricValue::Histogram { sum, count, counts, bounds }),
+                MetricValue::Histogram { sum: new_sum, count: new_count, counts: new_counts, bounds: new_bounds },
+            ) if bounds == *new_bounds && counts.len() == new_counts.len() => MetricValue::Histogram {
+                sum: sum + new_sum,
+                count: count.saturating_add(*new_count),
+                counts: counts.iter().zip(new_counts).map(|(a, b)| a.saturating_add(*b)).collect(),
+                bounds,
+            },
+            (_, first) => first.clone(),
+        };
+        point.reports = 1;
+        point.value = sum.clone();
+        total = Some(sum);
     }
 }
 
@@ -227,23 +336,25 @@ fn query_instruments(conn: &Connection) -> Result<Vec<Instrument>, rusqlite::Err
 }
 
 fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Timestamp) -> Result<MetricData, rusqlite::Error> {
+    let times = PointTimes::of(conn)?;
     let mut inst_stmt = conn.prepare(
-        "SELECT i.instrument_id, r.instance_id
+        "SELECT i.instrument_id, r.instance_id, i.aggregation_temporality
          FROM telemetry_metric_instruments i
          JOIN telemetry_resources r ON r.resource_id = i.resource_id
          JOIN telemetry_scopes s ON s.scope_id = i.scope_id
          WHERE r.resource_name = ?1 AND s.scope_name = ?2 AND i.instrument_name = ?3
          ORDER BY i.instrument_id",
     )?;
-    let instruments: Vec<(i64, Option<String>)> =
-        inst_stmt.query_map((&id.resource, &id.meter, &id.name), |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+    let instruments: Vec<(i64, Option<String>, i64)> = inst_stmt
+        .query_map((&id.resource, &id.meter, &id.name), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
 
     if instruments.is_empty() {
         return Ok(MetricData { id: id.clone(), series: Vec::new() });
     }
 
     let multiple_instances = instruments.len() > 1;
-    let cutoff_ticks = timestamp_to_ticks(now).saturating_sub(i64::from(seconds.max(1)).saturating_mul(TICKS_PER_SECOND));
+    let cutoff = times.write(now - SignedDuration::from_secs(i64::from(seconds.max(1))));
 
     let mut dim_stmt =
         conn.prepare("SELECT dimension_id FROM telemetry_metric_dimensions WHERE instrument_id = ?1 ORDER BY dimension_id")?;
@@ -253,24 +364,11 @@ fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Ti
          WHERE dimension_id = ?1
          ORDER BY ordinal",
     )?;
-    // The last point before the window is read too: a counter's first increase inside the window
-    // is measured from it.
-    let mut point_stmt = conn.prepare(
-        "SELECT point_type, start_time_ticks, end_time_ticks,
-                integer_value, double_value, histogram_sum, histogram_count,
-                bucket_counts, explicit_bounds, repeat_count
-         FROM telemetry_metric_points
-         WHERE dimension_id = ?1
-           AND (end_time_ticks >= ?2
-                OR point_id = (SELECT point_id FROM telemetry_metric_points
-                               WHERE dimension_id = ?1 AND end_time_ticks < ?2
-                               ORDER BY end_time_ticks DESC, point_id DESC LIMIT 1))
-         ORDER BY start_time_ticks ASC, end_time_ticks ASC, point_id ASC",
-    )?;
+    let mut point_stmt = conn.prepare(&points_query(times, read_schema_version(conn)))?;
 
     let mut series_map: BTreeMap<Vec<(String, String)>, Vec<MetricPoint>> = BTreeMap::new();
 
-    for (instrument_id, instance_id) in instruments {
+    for (instrument_id, instance_id, temporality) in instruments {
         let dim_ids: Vec<i64> = dim_stmt.query_map([instrument_id], |row| row.get(0))?.collect::<Result<_, _>>()?;
         for dim_id in dim_ids {
             let mut attrs: Vec<(String, String)> =
@@ -282,11 +380,11 @@ fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Ti
                 attrs.push(("service.instance.id".into(), inst.to_owned()));
             }
 
-            let points: Vec<MetricPoint> = point_stmt
-                .query_map((dim_id, cutoff_ticks), |row| {
+            let mut points: Vec<MetricPoint> = point_stmt
+                .query_map((dim_id, cutoff), |row| {
                     let point_type: i64 = row.get(0)?;
-                    let start_ticks: i64 = row.get(1)?;
-                    let end_ticks: i64 = row.get(2)?;
+                    let start: i64 = row.get(1)?;
+                    let end: i64 = row.get(2)?;
                     let int_val: Option<i64> = row.get(3)?;
                     let dbl_val: Option<f64> = row.get(4)?;
                     let hist_sum: Option<f64> = row.get(5)?;
@@ -308,13 +406,16 @@ fn query_metric_data(conn: &Connection, id: &InstrumentId, seconds: u32, now: Ti
                     };
 
                     Ok(MetricPoint {
-                        start: ticks_to_timestamp(start_ticks),
-                        end: ticks_to_timestamp(end_ticks),
+                        start: times.read(start),
+                        end: times.read(end),
                         reports: u32::try_from(repeats).unwrap_or(1).max(1),
                         value,
                     })
                 })?
                 .collect::<Result<_, _>>()?;
+            if temporality == DELTA {
+                accumulate(&mut points);
+            }
 
             if !points.is_empty() {
                 series_map.entry(attrs).or_default().extend(points);
@@ -353,7 +454,7 @@ pub async fn watch_metrics(
     runs_dir: Option<PathBuf>,
 ) {
     let Some(runs_dir) = runs_dir.or_else(default_runs_dir) else {
-        events(Event::TelemetryUnavailable { path, reason: "Couldn't locate home directory for dashboard metrics.".into() });
+        events(Event::MetricsUnavailable { path, reason: "Couldn't locate home directory for dashboard metrics.".into() });
         return;
     };
 
@@ -453,7 +554,7 @@ pub async fn watch_metrics(
             Ok(Err(reason)) => {
                 if last_error.as_deref() != Some(reason.as_str()) {
                     last_error = Some(reason.clone());
-                    events(Event::TelemetryUnavailable { path: path.clone(), reason });
+                    events(Event::MetricsUnavailable { path: path.clone(), reason });
                 }
             }
             Err(_) => return,
@@ -464,6 +565,88 @@ pub async fn watch_metrics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TICKS_PER_SECOND: i64 = 10_000_000;
+
+    /// The points table as Aspire 17 makes it, with its index.
+    const POINTS_31: &str = "DROP TABLE telemetry_metric_points;
+        CREATE TABLE telemetry_metric_points (
+            point_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dimension_id INTEGER NOT NULL,
+            point_type INTEGER NOT NULL,
+            start_time_unix_nano INTEGER NOT NULL,
+            end_time_unix_nano INTEGER NOT NULL,
+            end_time_bucket INTEGER NOT NULL,
+            repeat_count INTEGER NOT NULL,
+            integer_value INTEGER NULL,
+            double_value REAL NULL,
+            histogram_sum REAL NULL,
+            histogram_count INTEGER NULL,
+            histogram_aggregation_start_unix_nano INTEGER NULL,
+            histogram_aggregation_id INTEGER NULL,
+            bucket_counts BLOB NULL,
+            explicit_bounds BLOB NULL,
+            flags INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX ix_telemetry_metric_points_time
+            ON telemetry_metric_points(dimension_id, end_time_bucket, start_time_unix_nano, point_id);";
+
+    /// One counter called `requests`, with `(start, end, value, repeats)` points in seconds before `now`.
+    fn requests(
+        schema_version: i64,
+        temporality: i64,
+        now: Timestamp,
+        points: &[(i64, i64, i64, i64)],
+    ) -> Vec<(i64, i64, MetricValue, u32)> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("dashboard.db");
+        let conn = create_test_db(&db, schema_version);
+        conn.execute_batch(&format!(
+            "{POINTS_31}
+             INSERT INTO telemetry_resources (resource_name, instance_id) VALUES ('api', 'i1');
+             INSERT INTO telemetry_scopes (scope_name, scope_version) VALUES ('App', '');
+             INSERT INTO telemetry_metric_instruments (resource_id, scope_id, instrument_name, description, unit, instrument_type, aggregation_temporality, is_monotonic)
+                 VALUES (1, 1, 'requests', '', '', 2, {temporality}, 1);
+             INSERT INTO telemetry_metric_dimensions (instrument_id, attribute_hash) VALUES (1, 1);"
+        ))
+        .expect("schema 31");
+        let nanos = |ago: i64| i64::try_from((now - SignedDuration::from_secs(ago)).as_nanosecond()).expect("in range");
+        for &(start, end, value, repeats) in points {
+            conn.execute(
+                "INSERT INTO telemetry_metric_points (dimension_id, point_type, start_time_unix_nano, end_time_unix_nano, end_time_bucket, repeat_count, integer_value, flags)
+                 VALUES (1, 1, ?1, ?2, ?2 / 60000000000, ?3, ?4, 0)",
+                (nanos(start), nanos(end), repeats, value),
+            )
+            .expect("point");
+        }
+        let id = InstrumentId { resource: "api".into(), meter: "App".into(), name: "requests".into() };
+        let data = load_metric_data(&db, &id, 60, now).expect("metric");
+        let ago = |at: Timestamp| now.duration_since(at).as_secs();
+        data.series.into_iter().flat_map(|s| s.points).map(|p| (ago(p.start), ago(p.end), p.value, p.reports)).collect()
+    }
+
+    #[test]
+    fn reads_points_from_aspire_17() {
+        let now = Timestamp::from_second(1_800_000_030).expect("ts");
+        let points = [(900, 600, 4, 1), (600, 300, 5, 2), (300, 40, 12, 3), (40, 10, 20, 1)];
+        let in_window =
+            [(600, 300, MetricValue::Number(5.0), 2), (300, 40, MetricValue::Number(12.0), 3), (40, 10, MetricValue::Number(20.0), 1)];
+        assert_eq!(requests(31, 2, now, &points), in_window);
+        // A preview with the same columns and another version works too.
+        assert_eq!(requests(29, 2, now, &points), in_window);
+        // Nothing before the window, then nothing in it.
+        assert_eq!(requests(31, 2, now, &points[3..]), in_window[2..]);
+        assert_eq!(requests(31, 2, now, &points[..2]), in_window[..1]);
+    }
+
+    #[test]
+    fn adds_up_points_that_hold_only_what_is_new() {
+        let now = Timestamp::from_second(1_800_000_030).expect("ts");
+        // The second one was sent again, after the third.
+        let points = [(100, 90, 3, 1), (90, 50, 2, 1), (50, 40, 4, 1), (40, 50, 2, 1)];
+        let totals: Vec<_> = requests(31, DELTA, now, &points).into_iter().map(|(_, end, value, _)| (end, value)).collect();
+        assert_eq!(totals, [(90, MetricValue::Number(3.0)), (50, MetricValue::Number(5.0)), (40, MetricValue::Number(9.0))]);
+    }
 
     fn create_test_db(path: &Path, schema_version: i64) -> Connection {
         let conn = Connection::open(path).expect("open");
@@ -637,7 +820,8 @@ mod tests {
         c2.execute_batch("CREATE TABLE dashboard_schema (version INTEGER NOT NULL) STRICT; INSERT INTO dashboard_schema VALUES (99);")
             .expect("init");
         let err = load_instruments(&broken).expect_err("should fail");
-        assert!(err.contains("99"), "{err}");
+        assert!(err.contains("Schema 99: no such table"), "{err}");
+        assert!(!err.contains("SELECT"), "the query is no use to anyone reading this: {err}");
     }
 
     #[test]
