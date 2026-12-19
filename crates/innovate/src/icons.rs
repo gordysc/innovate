@@ -68,6 +68,9 @@ icons! {
     KEY = "i-key", r#"<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.8 12.2 8.7-8.7"/><path d="m16 7 3 3"/>"#;
     ARROW_RIGHT = "i-arrow-right", r#"<path d="M4.5 12h15"/><path d="m13 5.5 6.5 6.5-6.5 6.5"/>"#;
     EYE = "i-eye", r#"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>"#;
+    EYE_OFF = "i-eye-off", r#"<path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/>"#;
+    ARROW_DOWN = "i-arrow-down", r#"<path d="M12 4.5v15"/><path d="m5.5 13 6.5 6.5 6.5-6.5"/>"#;
+    ZAP = "i-zap", r#"<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/>"#;
 }
 
 #[cfg(test)]
