@@ -1,4 +1,4 @@
-//! Innovate's icons: 24-unit, stroked, after Lucide (ISC licence, see THIRD_PARTY_NOTICES.md).
+//! Innovate's icons: 24-unit, stroked, after Lucide (ISC license, see THIRD_PARTY_NOTICES.md).
 
 use rune::Icon;
 
@@ -71,6 +71,12 @@ icons! {
     EYE_OFF = "i-eye-off", r#"<path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/>"#;
     ARROW_DOWN = "i-arrow-down", r#"<path d="M12 4.5v15"/><path d="m5.5 13 6.5 6.5 6.5-6.5"/>"#;
     ZAP = "i-zap", r#"<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/>"#;
+    TAG = "i-tag", r#"<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>"#;
+    MINUS = "i-minus", r#"<path d="M5 12h14"/>"#;
+    FIT = "i-fit", r#"<path d="M8 3.5H5a1.5 1.5 0 0 0-1.5 1.5v3"/><path d="M16 3.5h3a1.5 1.5 0 0 1 1.5 1.5v3"/><path d="M20.5 16v3a1.5 1.5 0 0 1-1.5 1.5h-3"/><path d="M3.5 16v3A1.5 1.5 0 0 0 5 20.5h3"/>"#;
+    FOLDER_OPEN = "i-folder-open", r#"<path d="M4 20h14.5a2 2 0 0 0 1.9-1.4l1.5-5.2a1.5 1.5 0 0 0-1.4-1.9H8.2a2 2 0 0 0-1.9 1.4L4 20Z"/><path d="M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.6.8l1.2 1.7a1 1 0 0 0 .8.5H18a2 2 0 0 1 2 2v2.5"/>"#;
+    PACKAGE = "i-package", r#"<path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/>"#;
+    LOCK = "i-lock", r#"<rect x="4.5" y="11" width="15" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>"#;
 }
 
 #[cfg(test)]

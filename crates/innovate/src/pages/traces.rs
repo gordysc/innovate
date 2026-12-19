@@ -10,3 +10,7 @@ pub fn sync(_app: &mut App) {}
 pub fn view(_app: &App, ui: &mut Ui) -> PageView {
     PageView::new("Traces", widgets::empty(ui.k, &icons::TRACES, "Traces", "Not built yet.", None))
 }
+
+pub fn show_for_resource(app: &mut App, _name: &str) {
+    app.navigate(crate::app::Route::Traces);
+}

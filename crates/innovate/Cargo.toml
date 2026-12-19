@@ -30,3 +30,13 @@ tooling = ["rune/tooling"]
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# Read by `rune bundle`, which the release workflow runs.
+[package.metadata.rune.bundle]
+name = "Innovate"
+id = "dev.innovate.Innovate"
+icon = "../../assets/icon.png"
+category = "Development"
+copyright = "Copyright (c) 2026 Luke Gordon"
+min_macos = "13.0"
+resources = ["../../LICENSE", "../../THIRD_PARTY_NOTICES.md"]
