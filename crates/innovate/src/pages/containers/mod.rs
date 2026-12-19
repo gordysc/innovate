@@ -10,12 +10,12 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use innovate_core::docker::{Container, ContainerState, Owner, PortMapping};
+use innovate_core::docker::{Container, ContainerState, Owner, PortMapping, StatsSample};
 use innovate_core::{DockerCommand, OpId, format};
 use rune::{Align, El, PointerPress, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Checkbox, ControlSize, Kit, LineChart, MenuItem, SegmentedControl, SortDir, Table, TableColumn,
-    TableState, context_menu, natural_cmp,
+    Button, ButtonVariant, Cell, Checkbox, ControlSize, Kit, MenuItem, SegmentedControl, SortDir, Table, TableColumn, TableState,
+    context_menu, natural_cmp,
 };
 
 use self::dialogs::{RenameState, RunState};
@@ -23,6 +23,7 @@ use crate::app::{App, Route, Watches};
 use crate::icons;
 use crate::pages::resources;
 use crate::theme;
+use crate::ui::chart::{self, Chart};
 use crate::ui::dialogs::Confirm;
 use crate::ui::widgets::{self, Inspector};
 use crate::ui::{PageView, Ui};
@@ -64,6 +65,8 @@ pub struct State {
     pub terminal: terminal::TerminalState,
     pub run: Option<RunState>,
     pub rename: Option<RenameState>,
+    /// Where the pointer is across the usage charts. They all show that moment.
+    stats_hover: Option<f32>,
     /// The row menu's container, and where it was asked for.
     menu: Option<(String, PointerPress)>,
     /// Indexes into `docker.containers`, filtered and sorted.
@@ -86,6 +89,7 @@ impl Default for State {
             terminal: terminal::TerminalState::default(),
             run: None,
             rename: None,
+            stats_hover: None,
             menu: None,
             rows: Vec::new(),
         }
@@ -749,11 +753,16 @@ fn cell(app: &App, c: &Container, column: &str, show_status: bool, k: &Kit) -> C
         "ports" => ports_cell(c, k),
         "cpu" => match (stats, app.docker.stats.get(&c.id)) {
             (Some(now), Some(history)) => {
-                let values: Vec<f64> = history.iter().map(|s| s.cpu_percent).collect();
+                let timeline = app.docker.timeline;
+                let values = chart::steady(&timeline.values(history, |s| s.cpu_percent));
                 Cell::el(
-                    row().gap(8.0).center_y().child(widgets::sparkline(&values, 0.0, theme::tokens(k).docker).size(44.0, 16.0)).child(
-                        row().w(50.0).justify_end().child(text(format::percent(now.cpu_percent)).font(k.ty.mono).color(k.c.text_base)),
-                    ),
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(chart::sparkline(timeline, &values, 0.0, theme::tokens(k).docker).size(44.0, 16.0))
+                        .child(
+                            row().w(50.0).justify_end().child(text(format::percent(now.cpu_percent)).font(k.ty.mono).color(k.c.text_base)),
+                        ),
                 )
             }
             _ => Cell::text("—").muted(),
@@ -935,48 +944,58 @@ fn stats(app: &App, c: &Container, k: &Kit) -> El {
         };
         return widgets::empty(k, &icons::METRICS, "No samples yet", detail, None);
     };
-    let labels: Vec<String> =
-        history.iter().map(|s| s.at.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M:%S").to_string()).collect();
-    let chart = |key: &str, series: &[(&str, fn(&innovate_core::docker::StatsSample) -> f64)], show: fn(f64) -> String| {
-        let mut chart =
-            LineChart::new(key).label(key).labels(labels.clone()).height(96.0).max_x_labels(4).format(move |v| show(f64::from(v)));
-        // An idle container reads as a flat line at zero, not as an axis of fractions of a byte.
-        let peak = series.iter().flat_map(|(_, value)| history.iter().map(value)).fold(0.0, f64::max);
-        if key != "CPU" && peak < 1000.0 {
-            chart = chart.range(0.0, 1000.0);
-        }
-        for (i, (name, value)) in series.iter().enumerate() {
-            let points = history.iter().map(|s| value(s) as f32);
-            chart = chart.series_colored(*name, points.collect::<Vec<_>>(), theme::tokens(k).series[i]);
-        }
-        chart.build(k)
-    };
-    let bytes = |v: f64| format::bytes(v.max(0.0) as u64);
+    let timeline = app.docker.timeline;
     let latest = history.back().copied().unwrap_or_default();
-    let title = |name: &str, value: String, chart: El| {
-        let head =
-            row().w_full().child(widgets::heading(k, name)).child(el().grow(1.0)).child(text(value).font(k.ty.mono).color(k.c.text_base));
-        col().key(name).w_full().gap(8.0).child(head).child(chart)
+    let bytes = |v: f64| format::bytes(v.max(0.0) as u64);
+    type Value = fn(&StatsSample) -> f64;
+    // `least` keeps an idle container's line flat at the bottom, not climbing an axis of single bytes.
+    let chart = |key, name: &str, value: String, least: f32, show: fn(f64) -> String, lines: &[(&str, Value)]| {
+        let chart = Chart::live(key, name, timeline, &app.glide, app.pages.containers.stats_hover)
+            .least(least)
+            .format(show)
+            .on_hover(|s: &mut App, at| s.pages.containers.stats_hover = at);
+        let chart = lines.iter().zip(theme::tokens(k).series).fold(chart, |chart, ((line, value), colour)| {
+            let values = timeline.values(history, value);
+            // Memory doesn't flicker, and what it was is worth reading exactly.
+            chart.line(*line, if key == "container-memory" { values } else { chart::steady(&values) }, colour)
+        });
+        // More than one line reads out in the chart's own legend.
+        let value = match chart.readout() {
+            Some((time, values)) if lines.len() == 1 => format!("{} at {time}", values.concat()),
+            _ => value,
+        };
+        let value = text(value).font(k.ty.mono).color(k.c.text_base);
+        let head = row().w_full().child(widgets::heading(k, name)).child(el().grow(1.0)).child(value);
+        col().key(name).w_full().gap(12.0).child(head).child(chart.build(k))
     };
     widgets::inspector_body(
         k,
         "container-stats",
         [
-            title("CPU", format::percent(latest.cpu_percent), chart("CPU", &[("CPU", |s| s.cpu_percent)], format::percent_axis)),
-            title(
+            chart("container-cpu", "CPU", format::percent(latest.cpu_percent), 5.0, format::percent_axis, &[("CPU", |s| s.cpu_percent)]),
+            chart(
+                "container-memory",
                 "Memory",
                 format!("{} of {}", format::bytes(latest.memory), format::bytes(latest.memory_limit)),
-                chart("Memory", &[("Memory", |s| s.memory as f64)], bytes),
+                1000.0,
+                bytes,
+                &[("Memory", |s| s.memory as f64)],
             ),
-            title(
+            chart(
+                "container-network",
                 "Network",
                 format!("↓ {}  ↑ {}", format::rate(latest.net_rx_rate), format::rate(latest.net_tx_rate)),
-                chart("Network", &[("Received", |s| s.net_rx_rate), ("Sent", |s| s.net_tx_rate)], format::rate),
+                1000.0,
+                format::rate,
+                &[("Received", |s| s.net_rx_rate), ("Sent", |s| s.net_tx_rate)],
             ),
-            title(
+            chart(
+                "container-disk",
                 "Disk",
                 format!("R {}  W {}", format::rate(latest.block_read_rate), format::rate(latest.block_write_rate)),
-                chart("Disk", &[("Read", |s| s.block_read_rate), ("Written", |s| s.block_write_rate)], format::rate),
+                1000.0,
+                format::rate,
+                &[("Read", |s| s.block_read_rate), ("Written", |s| s.block_write_rate)],
             ),
         ],
     )

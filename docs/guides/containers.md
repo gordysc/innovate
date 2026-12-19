@@ -69,7 +69,7 @@ Runs shell commands inside a running container via Docker exec (`/bin/sh -c <com
 
 ### Stats
 
-Plots up to two minutes of live 1-second samples across four charts: **CPU**, **Memory** (usage vs. limit, excluding inactive file cache), **Network** (received and sent bytes/s), and **Disk** (read and written bytes/s).
+Plots up to two minutes of live 1-second samples across four charts: **CPU**, **Memory** (usage vs. limit, excluding inactive file cache), **Network** (received and sent bytes/s), and **Disk** (read and written bytes/s). All but memory are drawn as five-second averages, and the figures above each chart are the latest readings. Hover to read all four at the same moment. Innovate only samples containers while a page shows their usage, so a line breaks where you were elsewhere.
 
 <AppScreenshot
   name="container-stats"

@@ -1,19 +1,17 @@
 //! What needs attention now, then how the machine is doing.
 
-use std::collections::{HashMap, VecDeque};
-
 use innovate_core::aspire::{AppHostState, Condition, Resource, ResourceHealth, ToolStatus};
 use innovate_core::docker::{Container, ContainerState, DiskUsage, EngineEvent, EngineStatus, Health, StatsSample, Usage};
-use innovate_core::telemetry::Severity;
 use innovate_core::{AspireCommand, DockerCommand, format};
 use jiff::{SignedDuration, Timestamp};
 use rune::{Color, El, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, LineChart, Link, LinkVariant, natural_cmp};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, natural_cmp};
 
 use crate::app::{App, Docker, Route};
 use crate::icons;
 use crate::pages::{containers, images, logs, networks, resources, volumes};
 use crate::theme::{self, Tone};
+use crate::ui::chart::{self, Chart};
 use crate::ui::widgets;
 use crate::ui::{PageView, Ui};
 
@@ -52,7 +50,8 @@ pub struct Problem {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AggregateStats {
-    pub labels: Vec<String>,
+    /// False until a container has been sampled.
+    pub sampled: bool,
     pub cpu: Vec<f32>,
     pub memory: Vec<f32>,
     pub latest_cpu: f64,
@@ -66,7 +65,8 @@ pub struct BusyContainer {
     pub tone: Tone,
     pub cpu_percent: f64,
     pub memory: u64,
-    pub cpu_history: Vec<f64>,
+    /// A value for each second the charts cover.
+    pub cpu_history: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,13 +90,13 @@ pub struct State {
     stats: AggregateStats,
     busiest: Vec<BusyContainer>,
     conditions: ConditionCounts,
-    cpu_hover: Option<usize>,
-    memory_hover: Option<usize>,
+    /// Where the pointer is across either chart. Both show that moment.
+    hover: Option<f32>,
 }
 
 pub fn sync(app: &mut App) {
     let problems = collect_problems(app);
-    let stats = aggregate_stats(&app.docker.stats);
+    let stats = aggregate_stats(&app.docker);
     let busiest = busiest_containers(&app.docker, 5);
     let conditions = count_conditions(&app.aspire.resources, app.settings.show_hidden_resources);
     let page = &mut app.pages.overview;
@@ -104,12 +104,6 @@ pub fn sync(app: &mut App) {
     page.stats = stats;
     page.busiest = busiest;
     page.conditions = conditions;
-    if page.cpu_hover.is_some_and(|i| i >= page.stats.cpu.len()) {
-        page.cpu_hover = None;
-    }
-    if page.memory_hover.is_some_and(|i| i >= page.stats.memory.len()) {
-        page.memory_hover = None;
-    }
 }
 
 /// First run: neither Docker nor Aspire is ready or configured yet.
@@ -191,8 +185,8 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
     // Group identical error log messages per resource, keeping the newest timestamp.
     let mut log_groups: Vec<(String, String, usize, Timestamp)> = Vec::new();
     let recent = |at: Timestamp| app.now.duration_since(at) <= RECENT_ERRORS;
-    // Newest first, so an idle page stops at the first old entry instead of reading them all every second.
-    for entry in app.aspire.logs.iter().rev().take_while(|l| recent(l.at)).filter(|l| l.severity >= Severity::Error) {
+    // Logs arrive nearly in order, but not quite: a resource can report late, or leave out the time.
+    for entry in app.aspire.errors().rev().filter(|l| recent(l.at)) {
         if let Some(group) = log_groups.iter_mut().find(|(res, msg, _, _)| res == &entry.resource && msg == &entry.message) {
             group.2 += 1;
         } else if log_groups.len() < 5 {
@@ -259,41 +253,19 @@ pub fn count_conditions(resources: &[Resource], show_hidden: bool) -> ConditionC
     counts
 }
 
-/// Sums CPU percent and memory bytes across all running containers over up to the last two minutes,
-/// aligning histories at the most recent sample.
-pub fn aggregate_stats(stats: &HashMap<String, VecDeque<StatsSample>>) -> AggregateStats {
-    let Some(longest) = stats.values().filter(|h| !h.is_empty()).max_by_key(|h| h.len()) else {
-        return AggregateStats::default();
-    };
-    let len = longest.len().min(Docker::MAX_SAMPLES);
-    let tz = jiff::tz::TimeZone::system();
-    let mut labels = Vec::with_capacity(len);
-    let mut cpu = Vec::with_capacity(len);
-    let mut memory = Vec::with_capacity(len);
-    let mut latest_cpu = 0.0;
-    let mut latest_memory = 0_u64;
-
-    for i in 0..len {
-        let back = len - 1 - i;
-        let ts = longest[longest.len() - 1 - back].at;
-        labels.push(ts.to_zoned_datetime(tz.clone()).strftime("%H:%M:%S").to_string());
-        let mut cpu_sum = 0.0_f64;
-        let mut mem_sum = 0_u64;
-        for history in stats.values() {
-            if let Some(sample) = history.len().checked_sub(1 + back).and_then(|idx| history.get(idx)) {
-                cpu_sum += sample.cpu_percent.max(0.0);
-                mem_sum = mem_sum.saturating_add(sample.memory);
-            }
-        }
-        cpu.push(cpu_sum as f32);
-        memory.push(mem_sum as f32);
-        if back == 0 {
-            latest_cpu = cpu_sum;
-            latest_memory = mem_sum;
-        }
+/// Adds up CPU and memory across the running containers, for each second the charts cover.
+pub fn aggregate_stats(docker: &Docker) -> AggregateStats {
+    let timeline = docker.timeline;
+    let sum = |value: fn(&StatsSample) -> f64| chart::total(docker.stats.values().map(|h| timeline.values(h, value)));
+    let memory = sum(|s| s.memory as f64);
+    let latest = || docker.stats.values().filter_map(|h| h.back());
+    AggregateStats {
+        cpu: chart::steady(&sum(|s| s.cpu_percent.max(0.0))),
+        latest_cpu: latest().map(|s| s.cpu_percent.max(0.0)).sum(),
+        latest_memory: latest().map(|s| s.memory).sum(),
+        sampled: latest().next().is_some(),
+        memory,
     }
-
-    AggregateStats { labels, cpu, memory, latest_cpu, latest_memory }
 }
 
 /// Top running containers by current CPU usage, breaking ties with memory and name.
@@ -304,7 +276,7 @@ pub fn busiest_containers(docker: &Docker, limit: usize) -> Vec<BusyContainer> {
         .filter(|c| c.state == ContainerState::Running)
         .map(|c| {
             let latest = docker.latest_stats(&c.id);
-            let history = docker.stats.get(&c.id).map(|h| h.iter().map(|s| s.cpu_percent).collect()).unwrap_or_default();
+            let history = docker.stats.get(&c.id).map(|h| chart::steady(&docker.timeline.values(h, |s| s.cpu_percent))).unwrap_or_default();
             BusyContainer {
                 id: c.id.clone(),
                 name: c.name.clone(),
@@ -808,9 +780,9 @@ fn condition_legend(counts: ConditionCounts, app: &App, k: &Kit) -> El {
             .on_press(|s: &mut App| s.navigate(Route::Resources))
             .build(k),
     );
-    if app.aspire.errors() > 0 {
+    if app.aspire.error_count() > 0 {
         links = links.child(
-            Link::new(format::count(app.aspire.errors(), "error log"))
+            Link::new(format::count(app.aspire.error_count(), "error log"))
                 .variant(LinkVariant::Danger)
                 .on_press(|s: &mut App| s.navigate(Route::Logs))
                 .build(k),
@@ -894,7 +866,7 @@ fn docker_compute_card(app: &App, k: &Kit, room: f32) -> El {
         );
 
     let stats = &app.pages.overview.stats;
-    let body = if stats.cpu.len() < 2 {
+    let body = if !stats.sampled {
         let message = if running == 0 {
             "No containers are running. CPU and memory history appear here when containers run."
         } else {
@@ -906,27 +878,17 @@ fn docker_compute_card(app: &App, k: &Kit, room: f32) -> El {
         let cpu_limit = app.docker.engine.info().map(|i| format!("of {}%", i.cpus * 100)).unwrap_or_default();
         let mem_limit = app.docker.engine.info().map(|i| format!("of {}", format::bytes(i.memory))).unwrap_or_default();
 
-        let cpu_chart = LineChart::new("overview-cpu")
-            .label("Total CPU over the last two minutes")
-            .labels(stats.labels.clone())
-            .series_colored("CPU", stats.cpu.clone(), theme::tokens(k).docker)
-            .height(92.0)
-            .max_x_labels(4)
-            .format(|v| format::percent_axis(f64::from(v)))
-            .hovered(page.cpu_hover)
-            .on_hover(|s: &mut App, i| s.pages.overview.cpu_hover = i)
-            .build(k);
-
-        let mem_chart = LineChart::new("overview-memory")
-            .label("Total memory over the last two minutes")
-            .labels(stats.labels.clone())
-            .series_colored("Memory", stats.memory.clone(), theme::tokens(k).series[1])
-            .height(92.0)
-            .max_x_labels(4)
+        let tokens = theme::tokens(k);
+        let live = |key, label| Chart::live(key, label, app.docker.timeline, &app.glide, page.hover);
+        let cpu_chart = live("overview-cpu", "CPU across all containers")
+            .line("CPU", stats.cpu.clone(), tokens.docker)
+            .least(5.0)
+            .format(format::percent_axis)
+            .on_hover(|s: &mut App, at| s.pages.overview.hover = at);
+        let mem_chart = live("overview-memory", "Memory across all containers")
+            .line("Memory", stats.memory.clone(), tokens.series[1])
             .format(|v| format::bytes(v.max(0.0) as u64))
-            .hovered(page.memory_hover)
-            .on_hover(|s: &mut App, i| s.pages.overview.memory_hover = i)
-            .build(k);
+            .on_hover(|s: &mut App, at| s.pages.overview.hover = at);
 
         let cpu_panel = chart_panel(k, "CPU", format::percent(stats.latest_cpu), cpu_limit, cpu_chart);
         let mem_panel = chart_panel(k, "Memory", format::bytes(stats.latest_memory), mem_limit, mem_chart);
@@ -941,13 +903,18 @@ fn docker_compute_card(app: &App, k: &Kit, room: f32) -> El {
     widgets::card(k).w_full().padding(16.0).gap(14.0).child(head).child(body)
 }
 
-fn chart_panel(k: &Kit, title: &str, value: String, cap: String, chart: El) -> El {
+/// A chart under its name and latest value, or the value under the pointer and when it was.
+fn chart_panel(k: &Kit, title: &str, value: String, cap: String, chart: Chart) -> El {
+    let (value, note) = match chart.readout() {
+        Some((time, values)) => (values.concat(), format!("at {time}")),
+        None => (value, cap),
+    };
     let mut readout = row().gap(6.0).center_y().child(text(value).font(k.ty.mono).color(k.c.text_base));
-    if !cap.is_empty() {
-        readout = readout.child(text(cap).font(k.ty.small).color(k.c.text_muted));
+    if !note.is_empty() {
+        readout = readout.child(text(note).font(k.ty.small).color(k.c.text_muted));
     }
     let head = row().w_full().gap(8.0).center_y().child(widgets::heading(k, title)).child(el().grow(1.0)).child(readout);
-    col().w_full().gap(6.0).child(head).child(chart)
+    col().w_full().gap(14.0).child(head).child(chart.build(k))
 }
 
 fn busiest_card(app: &App, k: &Kit) -> El {
@@ -966,7 +933,7 @@ fn busiest_card(app: &App, k: &Kit) -> El {
         let max_cpu = busiest.iter().map(|c| c.cpu_percent).fold(1.0_f64, f64::max);
         busiest.iter().enumerate().fold(col().w_full().gap(2.0), |list, (i, item)| {
             let id = item.id.clone();
-            let spark = widgets::sparkline(&item.cpu_history, max_cpu, theme::tokens(k).docker).size(42.0, 14.0);
+            let spark = chart::sparkline(app.docker.timeline, &item.cpu_history, max_cpu as f32, theme::tokens(k).docker).size(72.0, 16.0);
             let row_el = row()
                 .key(format!("busy-{i}"))
                 .w_full()
@@ -1178,6 +1145,8 @@ fn open_event(app: &mut App, target: &EventTarget) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{HashMap, VecDeque};
+
     use innovate_core::Event;
 
     use super::*;
@@ -1209,7 +1178,7 @@ mod tests {
         app.aspire.app_hosts.retain(|h| h.state != AppHostState::Failed);
         app.aspire.resources.retain(|r| r.condition() != Condition::Failed);
         app.docker.containers.retain(|c| c.health != Some(Health::Unhealthy));
-        app.aspire.logs.clear();
+        app.aspire.clear_logs();
         app.changed();
         assert!(app.pages.overview.problems.is_empty());
     }
@@ -1247,9 +1216,10 @@ mod tests {
         };
         stats.insert("a".into(), VecDeque::from([s(1, 10.0, 100), s(2, 20.0, 200), s(3, 30.0, 300)]));
         stats.insert("b".into(), VecDeque::from([s(2, 5.0, 50), s(3, 15.0, 150)]));
-        let agg = aggregate_stats(&stats);
-        assert_eq!(agg.cpu, [10.0, 25.0, 45.0]);
-        assert_eq!(agg.memory, [100.0, 250.0, 450.0]);
+        let docker = Docker { timeline: chart::Timeline::covering(&stats), stats, ..Docker::default() };
+        let agg = aggregate_stats(&docker);
+        // The second container's first sample also stands for the second before it.
+        assert_eq!(agg.memory[agg.memory.len() - 3..], [150.0, 250.0, 450.0]);
         assert!((agg.latest_cpu - 45.0).abs() < 1e-6);
         assert_eq!(agg.latest_memory, 450);
     }

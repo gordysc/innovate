@@ -291,7 +291,15 @@ fn docker(app: &mut App, command: DockerCommand) -> Done {
 fn aspire(app: &mut App, command: AspireCommand) -> Done {
     use AspireCommand as A;
     let op = match command {
-        A::Refresh | A::SetKnown(_) | A::Select(_) | A::LoadIntegrations { .. } => return None,
+        A::Refresh | A::SetKnown(_) | A::LoadIntegrations { .. } => return None,
+        A::Select(path) => {
+            // Choosing an AppHost forgets the last one's session, and only Shop has one to show.
+            let running = app.aspire.app_hosts.iter().any(|h| h.path == SHOP && h.state == AppHostState::Running);
+            if running && path.as_deref() == Some(SHOP) {
+                super::session().into_iter().for_each(|event| app.apply(event));
+            }
+            return None;
+        }
         A::Doctor => {
             app.apply(Event::Doctor(doctor()));
             return None;
@@ -440,6 +448,20 @@ mod tests {
         app.start(id.clone(), "Removing cache", |op| DockerCommand::RemoveContainer { op, id: id.clone(), force: false, volumes: false });
         drain(&mut app, &inbox);
         assert!(app.docker.container(&id).is_none());
+    }
+
+    #[test]
+    fn coming_back_to_an_app_host_brings_its_session_back() {
+        let (commands, inbox) = mpsc::channel();
+        let mut app = super::super::app(Backend::Channel(commands));
+        app.select_app_host(Some(BILLING.into()));
+        drain(&mut app, &inbox);
+        assert!(app.aspire.resources.is_empty() && app.aspire.logs.is_empty());
+
+        app.select_app_host(Some(SHOP.into()));
+        drain(&mut app, &inbox);
+        assert!(!app.aspire.resources.is_empty() && !app.aspire.logs.is_empty());
+        assert!(!app.aspire.traces.is_empty() && !app.aspire.instruments.is_empty());
     }
 
     #[test]

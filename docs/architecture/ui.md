@@ -50,6 +50,8 @@ Every module under `crates/innovate/src/pages/` follows the same contract (`page
 
 `crates/innovate/src/theme.rs` defines the entire palette from a `PaletteSeed` (graphite backgrounds, crisp foregrounds, and one periwinkle accent: `#8f98ff` in dark mode, `#4f57e0` in light mode) plus `Tokens` in OKLCH space for Aspire, Docker, and an 8-hue chart series that avoids red (reserved for failure).
 
+`crates/innovate/src/ui/chart.rs` draws every line chart. A `Timeline` puts container samples on one shared clock of whole seconds, with gaps where nothing was sampled. The curve is monotone, so it passes through every point and never draws a peak that wasn't there. As each second arrives, the renderer slides the line into place on its own, without rebuilding the view.
+
 - Pages never write literal color values.
 - `Tone` (`Good`, `Busy`, `Warn`, `Bad`, `Idle`) maps every Aspire condition, AppHost state, log severity, and container state to one consistent color, always paired with words beside the dot.
 - A unit test (`text_meets_wcag_aa_on_every_surface_it_sits_on`) asserts that base, muted, and accent text meet WCAG AA (`>= 4.5:1`) on `page`, `bg_base`, and `layer_01` in both themes.
