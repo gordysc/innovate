@@ -13,6 +13,7 @@ use crate::{demo, store, theme, ui};
 
 const APP_ID: &str = "dev.innovate.Innovate";
 const SIZE: (f32, f32) = (1280.0, 800.0);
+const ICON: &[u8] = include_bytes!("../assets/icon.png");
 const FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/Geist.ttf"), include_bytes!("../assets/fonts/GeistMono.ttf")];
 
 /// States worth a snapshot, for `--scene` and the tests.
@@ -60,6 +61,9 @@ pub fn run() {
     }
 
     rune::set_app_id(APP_ID);
+    if let Err(error) = rune::set_app_icon(ICON) {
+        tracing::debug!(%error, "this system takes its icon from the installed app instead");
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
