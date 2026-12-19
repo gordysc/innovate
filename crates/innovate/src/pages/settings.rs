@@ -20,7 +20,7 @@ const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 const ISSUES_URL: &str = "https://github.com/gordysc/innovate/issues";
 const ASPIRE_DOCS_URL: &str = "https://aspire.dev";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const LICENCE: &str = env!("CARGO_PKG_LICENSE");
+const LICENSE: &str = env!("CARGO_PKG_LICENSE");
 const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
 
 #[derive(Default)]
@@ -424,7 +424,7 @@ fn about_section(app: &App, k: &Kit) -> El {
                 .center_y()
                 .child(text("Innovate").font(k.ty.body_medium).color(k.c.text_base))
                 .child(widgets::badge(k, format!("v{VERSION}")))
-                .child(widgets::badge(k, format!("{LICENCE} licence"))),
+                .child(widgets::badge(k, format!("{LICENSE} license"))),
         )
         .child(text(DESCRIPTION).font(k.ty.text_small).color(k.c.text_muted).wrap());
 
@@ -435,7 +435,7 @@ fn about_section(app: &App, k: &Kit) -> El {
         .flex_wrap()
         .child(external_link(k, "GitHub repository", REPOSITORY_URL))
         .child(external_link(k, "Report an issue", ISSUES_URL))
-        .child(external_link(k, ".NET Aspire docs", ASPIRE_DOCS_URL));
+        .child(external_link(k, "Aspire docs", ASPIRE_DOCS_URL));
 
     let open = app.pages.settings.notices_open;
     let chevron = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };

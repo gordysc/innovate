@@ -6,7 +6,7 @@ use innovate_core::aspire::{AppHostState, Condition, Resource, ResourceHealth, T
 use innovate_core::docker::{Container, ContainerState, DiskUsage, EngineEvent, EngineStatus, Health, StatsSample, Usage};
 use innovate_core::telemetry::Severity;
 use innovate_core::{AspireCommand, DockerCommand, format};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, LineChart, Link, LinkVariant, natural_cmp};
 
@@ -58,6 +58,9 @@ pub mod jump {
         app.navigate(Route::Networks);
     }
 }
+
+/// An error log older than this stops counting as a problem to look at now.
+const RECENT_ERRORS: SignedDuration = SignedDuration::from_mins(15);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProblemTarget {
@@ -186,7 +189,11 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
         .docker
         .containers
         .iter()
-        .filter(|c| c.health == Some(Health::Unhealthy) || matches!(c.state, ContainerState::Restarting | ContainerState::Dead))
+        // Docker keeps the last health result after a container exits, so it only counts while running.
+        .filter(|c| {
+            (c.state == ContainerState::Running && c.health == Some(Health::Unhealthy))
+                || matches!(c.state, ContainerState::Restarting | ContainerState::Dead)
+        })
         .collect();
     containers.sort_by(|a, b| {
         let rank = |c: &Container| match (c.state, c.health) {
@@ -210,7 +217,8 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
 
     // Group identical error log messages per resource, keeping the newest timestamp.
     let mut log_groups: Vec<(String, String, usize, Timestamp)> = Vec::new();
-    for entry in app.aspire.logs.iter().rev().filter(|l| l.severity >= Severity::Error) {
+    let recent = |at: Timestamp| app.now.duration_since(at) <= RECENT_ERRORS;
+    for entry in app.aspire.logs.iter().rev().filter(|l| l.severity >= Severity::Error && recent(l.at)) {
         if let Some(group) = log_groups.iter_mut().find(|(res, msg, _, _)| res == &entry.resource && msg == &entry.message) {
             group.2 += 1;
         } else if log_groups.len() < 5 {
@@ -467,7 +475,7 @@ fn first_run_view(app: &App, k: &Kit, room: f32) -> El {
         &docker_hint,
         widgets::secondary(k, "Check again", &icons::RESTART, |s: &mut App| s.send(DockerCommand::Refresh)),
     );
-    let aspire_card = setup_card(k, ".NET Aspire (.NET 11)", &icons::PROJECTS, aspire_tone, &aspire_status, &aspire_body, aspire_action);
+    let aspire_card = setup_card(k, "Aspire and .NET 11", &icons::PROJECTS, aspire_tone, &aspire_status, &aspire_body, aspire_action);
 
     let cards = if room >= 680.0 {
         row().w_full().gap(14.0).items_stretch().child(docker_card.grow(1.0).min_w(0.0)).child(aspire_card.grow(1.0).min_w(0.0))
@@ -487,7 +495,7 @@ fn first_run_view(app: &App, k: &Kit, room: f32) -> El {
         .gap(16.0)
         .center_y()
         .child(
-            Link::new("Open Settings & Aspire Doctor")
+            Link::new("Open settings and run checks")
                 .variant(LinkVariant::Accent)
                 .trailing_icon(&icons::ARROW_RIGHT)
                 .on_press(|s: &mut App| s.navigate(Route::Settings))
@@ -921,7 +929,7 @@ fn docker_compute_card(app: &App, k: &Kit, room: f32) -> El {
         row().w_full().py(14.0).child(widgets::muted(k, message))
     } else {
         let page = &app.pages.overview;
-        let cpu_limit = app.docker.engine.info().map(|i| format!("of {} cores", i.cpus)).unwrap_or_default();
+        let cpu_limit = app.docker.engine.info().map(|i| format!("of {}%", i.cpus * 100)).unwrap_or_default();
         let mem_limit = app.docker.engine.info().map(|i| format!("of {}", format::bytes(i.memory))).unwrap_or_default();
 
         let cpu_chart = LineChart::new("overview-cpu")
@@ -1230,6 +1238,17 @@ mod tests {
         app.aspire.logs.clear();
         app.changed();
         assert!(app.pages.overview.problems.is_empty());
+    }
+
+    #[test]
+    fn exited_containers_and_old_errors_are_not_problems() {
+        let mut app = demo::app(Backend::Null);
+        for c in app.docker.containers.iter_mut().filter(|c| c.health == Some(Health::Unhealthy)) {
+            c.state = ContainerState::Exited;
+        }
+        app.now += SignedDuration::from_hours(1);
+        let kinds: Vec<&str> = collect_problems(&app).iter().map(|p| p.kind).collect();
+        assert!(!kinds.contains(&"Container") && !kinds.contains(&"Error log"), "{kinds:?}");
     }
 
     #[test]

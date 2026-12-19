@@ -915,6 +915,7 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
             let count = current_ranked(app).1.len();
             if count > 0 {
                 app.palette.selected = (app.palette.selected + 1) % count;
+                reveal_selected(app, tx);
             }
             true
         }
@@ -922,6 +923,7 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
             let count = current_ranked(app).1.len();
             if count > 0 {
                 app.palette.selected = if app.palette.selected == 0 { count - 1 } else { app.palette.selected - 1 };
+                reveal_selected(app, tx);
             }
             true
         }
@@ -936,6 +938,10 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+fn reveal_selected(app: &App, tx: &mut Tx) {
+    tx.scroll_into_view_in("palette-results", format!("palette-row-{}", app.palette.selected));
 }
 
 fn current_ranked(app: &App) -> (Vec<Entry>, Vec<Ranked>) {
@@ -994,7 +1000,7 @@ pub fn view(app: &App, ui: &mut Ui) {
                 items = items.child(section_label(k, "Suggestions"));
             }
             let entry = &catalog[hit.index];
-            items = items.child(palette_row(entry, hit, row_idx == selected, k));
+            items = items.child(palette_row(entry, hit, row_idx == selected, k).key(format!("palette-row-{row_idx}")));
         }
         widgets::scroll(k, "palette-results", items)
     };
@@ -1069,7 +1075,6 @@ fn palette_row(entry: &Entry, hit: &Ranked, selected: bool, k: &Kit) -> El {
     let badge_text = entry.category.label();
 
     let mut line = row()
-        .key(entry.id.clone())
         .w_full()
         .h(36.0)
         .px(10.0)
