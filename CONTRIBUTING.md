@@ -23,11 +23,9 @@ to [gordysc.github.io/innovate](https://gordysc.github.io/innovate/).
   `fix(logs): keep the scroll position when filtering`. Pull requests are squashed, so the title
   becomes the commit.
 - Add a snapshot in light and dark for anything visible.
-- Greptile reviews each pull request when you open it. Answer each comment: make a fix, or say why
-  you did not.
-- Each Greptile review costs money. If a change does not need a review, for example a change to
-  comments only, write `skip-greptile` in the title or the description when you open the pull
-  request. Greptile starts the review at once, so a word that you add later does not stop it.
+- Greptile does not review a pull request when you open it, because each review costs money. If a
+  change needs a review, ask the owner to start one. Answer each comment that Greptile makes: make
+  a fix, or say why you did not.
 
 ## Tests against real tools
 
