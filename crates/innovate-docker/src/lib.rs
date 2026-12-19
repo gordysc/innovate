@@ -5,6 +5,7 @@ pub mod connection;
 pub mod credentials;
 pub mod lists;
 pub mod operations;
+mod process;
 pub mod streams;
 
 use std::collections::{HashMap, HashSet};

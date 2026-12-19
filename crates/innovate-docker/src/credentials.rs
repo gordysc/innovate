@@ -11,7 +11,8 @@ use std::time::Duration;
 use bollard::auth::DockerCredentials;
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+
+use crate::process;
 
 const DOCKER_HUB_REGISTRY: &str = "docker.io";
 const DOCKER_HUB_SERVER_URL: &str = "https://index.docker.io/v1/";
@@ -306,7 +307,15 @@ async fn run_credential_helper(helper: &str, server_url: &str) -> Option<DockerC
         return None;
     }
     let binary = format!("docker-credential-{helper}");
-    let mut child = match Command::new(&binary).arg("get").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+    let spawned = process::command(&binary)
+        .arg("get")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        // A helper waiting on a locked keychain is dropped at the timeout, so don't leave it running.
+        .kill_on_drop(true)
+        .spawn();
+    let mut child = match spawned {
         Ok(child) => child,
         Err(err) => {
             tracing::debug!(helper = %binary, kind = ?err.kind(), "credential helper unavailable");

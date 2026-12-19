@@ -5,10 +5,10 @@ use std::process::Stdio;
 
 use innovate_core::message::ComposeAction;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::operations::OpGuard;
+use crate::process;
 
 /// Builds the argument list for `docker compose`.
 ///
@@ -102,7 +102,7 @@ async fn run_compose_inner(
 ) -> Result<Option<String>, String> {
     let args = build_compose_args(project, config_files, working_dir, action, |f| Path::new(f).is_file(), |d| Path::new(d).is_dir())?;
 
-    let mut cmd = Command::new("docker");
+    let mut cmd = process::command("docker");
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     // Point `docker compose` at the exact engine Innovate connected to.
