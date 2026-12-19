@@ -10,7 +10,6 @@ use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Dialog, Field, Text
 use super::validate_project_name;
 use crate::app::{App, app_host_name};
 use crate::icons;
-use crate::ui::dialogs::footer;
 use crate::ui::{Ui, widgets};
 
 pub fn render(app: &App, ui: &mut Ui) {
@@ -158,7 +157,7 @@ fn new_project_dialog(app: &App, ui: &mut Ui) {
         .on_close(|s: &mut App| s.pages.projects.new_project_open = false)
         .body_scrollable(true)
         .child(form)
-        .footer(footer(cancel, create))
+        .footer(row().w_full().gap(8.0).justify_end().child(cancel).child(create))
         .build(k, &mut ui.layer);
 }
 
@@ -339,7 +338,7 @@ fn integration_dialog(app: &App, ui: &mut Ui) {
         .on_close(|s: &mut App| s.pages.projects.integration_open = false)
         .body_scrollable(true)
         .child(body)
-        .footer(footer(cancel, add))
+        .footer(row().w_full().gap(8.0).justify_end().child(cancel).child(add))
         .build(k, &mut ui.layer);
 }
 
@@ -455,7 +454,7 @@ fn discover_dialog(app: &App, ui: &mut Ui) {
         .on_close(|s: &mut App| s.pages.projects.discover = None)
         .body_scrollable(true)
         .child(body)
-        .footer(footer(cancel, add))
+        .footer(row().w_full().gap(8.0).justify_end().child(cancel).child(add))
         .build(k, &mut ui.layer);
 }
 
