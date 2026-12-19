@@ -12,7 +12,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI (`.github/workflows/ci.yml`) runs these checks on `ubuntu-latest` with `--locked` on every push to `main` and every pull request.
+CI (`.github/workflows/ci.yml`) runs these checks on `ubuntu-latest` with `--locked` on every push to `main` and every pull request, unless only `docs/` and Markdown files changed. `THIRD_PARTY_NOTICES.md` still runs them, because the app compiles it in.
 
 If you changed files in `docs/`, also run:
 
