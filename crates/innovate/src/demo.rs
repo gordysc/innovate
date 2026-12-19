@@ -77,6 +77,7 @@ pub fn events() -> Vec<Event> {
         Event::Spans { path: path(), reset: true, spans: spans() },
         Event::Instruments { path: path(), instruments: instruments() },
         Event::Doctor(doctor()),
+        Event::Integrations(demo_integrations()),
     ]);
     events
 }
@@ -265,6 +266,54 @@ pub fn open_networks_unavailable(app: &mut App) {
         hint: "Start Docker Desktop or the dockerd service, then try again.".into(),
     }));
     app.navigate(Route::Networks);
+}
+
+/// Overview when nothing is failing or unhealthy.
+pub fn overview_healthy(app: &mut App) {
+    app.aspire.app_hosts.retain(|h| h.state != AppHostState::Failed);
+    app.aspire.resources.retain(|r| r.condition() != Condition::Failed);
+    for c in &mut app.docker.containers {
+        if c.health == Some(Health::Unhealthy) {
+            c.health = Some(Health::Healthy);
+        }
+    }
+    app.aspire.logs.retain(|l| l.severity < Severity::Error);
+    app.navigate(Route::Overview);
+}
+
+/// First run, before Docker or Aspire (.NET 11) is set up.
+pub fn overview_first_run(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.".into(),
+        hint: "Start Docker Desktop or the Docker daemon, then check again.".into(),
+    }));
+    app.apply(Event::Tools(ToolStatus::Missing {
+        missing: ".NET 11 SDK and Aspire CLI".into(),
+        help: "Install the .NET 11 SDK and run `dotnet tool install -g aspire` to manage AppHosts.".into(),
+    }));
+    app.select_app_host(None);
+    app.apply(Event::AppHosts(Vec::new()));
+    app.navigate(Route::Overview);
+}
+
+/// Command palette open with recent items ready.
+pub fn palette(app: &mut App) {
+    app.navigate(Route::Overview);
+    app.palette.record_recent("page:Containers");
+    app.palette.record_recent("page:Logs");
+    app.palette.open_with("");
+}
+
+/// Command palette filtered by a fuzzy query with matched letters marked.
+pub fn palette_search(app: &mut App) {
+    app.navigate(Route::Overview);
+    app.palette.open_with("cache");
+}
+
+/// Settings with third-party notices expanded.
+pub fn settings_notices(app: &mut App) {
+    app.pages.settings.notices_open = true;
+    app.navigate(Route::Settings);
 }
 
 // Docker
@@ -1040,6 +1089,130 @@ fn doctor() -> Vec<DoctorCheck> {
             ..check("environment", "dev-certs", CheckStatus::Warning, "The HTTPS development certificate isn't fully trusted")
         },
     ]
+}
+
+fn demo_integrations() -> Vec<Integration> {
+    [
+        ("Redis", "Aspire.Hosting.Redis", "13.6.0"),
+        ("Redis", "Aspire.Hosting.Redis", "13.5.2"),
+        ("PostgreSQL", "Aspire.Hosting.PostgreSQL", "13.6.0"),
+        ("RabbitMQ", "Aspire.Hosting.RabbitMQ", "13.6.0"),
+        ("SQL Server", "Aspire.Hosting.SqlServer", "13.6.0"),
+        ("MongoDB", "Aspire.Hosting.MongoDB", "13.6.0"),
+        ("Kafka", "Aspire.Hosting.Kafka", "13.6.0"),
+        ("Azure Storage", "Aspire.Hosting.Azure.Storage", "13.6.0"),
+    ]
+    .into_iter()
+    .map(|(name, package, version)| Integration { name: name.into(), package: package.into(), version: version.into() })
+    .collect()
+}
+
+pub fn projects_missing_tools(app: &mut App) {
+    app.apply(Event::Tools(ToolStatus::Missing {
+        missing: ".NET 11 SDK and Aspire CLI".into(),
+        help: "Install the .NET 11 SDK and run `curl -sSL https://aspire.dev/install.sh | bash` to add the Aspire CLI to your PATH.".into(),
+    }));
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_empty(app: &mut App) {
+    app.apply(Event::AppHosts(Vec::new()));
+    app.select_app_host(None);
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_loading(app: &mut App) {
+    app.aspire.loaded = false;
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_starting(app: &mut App) {
+    app.apply(Event::AppHosts(vec![
+        AppHost { path: SHOP.into(), state: AppHostState::Starting, sdk_version: Some("13.6.0".into()), ..AppHost::default() },
+        AppHost { path: BILLING.into(), sdk_version: Some("13.5.2".into()), ..AppHost::default() },
+    ]));
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_new_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    crate::pages::projects::open_new_project(app);
+    app.pages.projects.new_project.name.replace_text_recorded("Checkout");
+}
+
+pub fn projects_integration_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    crate::pages::projects::open_add_integration(app, SHOP);
+}
+
+pub fn projects_discover_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    crate::pages::projects::discovered(
+        app,
+        "/home/dev/src/Commerce".into(),
+        vec![
+            "/home/dev/src/Commerce/Store.AppHost/Store.AppHost.csproj".into(),
+            "/home/dev/src/Commerce/Warehouse.AppHost/Warehouse.AppHost.csproj".into(),
+            SHOP.into(),
+        ],
+    );
+}
+
+pub fn resources_graph(app: &mut App) {
+    app.pages.resources.mode = crate::pages::resources::Mode::Graph;
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_inspector(app: &mut App) {
+    if let Some(pg) = app.aspire.resources.iter_mut().find(|r| r.name == "postgres-kqzmwtdp") {
+        pg.volumes.push(ResourceVolume {
+            source: "shop-postgres-data".into(),
+            target: "/var/lib/postgresql/data".into(),
+            mount_type: "volume".into(),
+            read_only: false,
+        });
+    }
+    if let Some(basket) = app.aspire.resources.iter_mut().find(|r| r.name == "basket-api-tqnvbxka") {
+        basket.commands.push(ResourceCommand {
+            name: "clear-cache".into(),
+            display_name: "Clear cache".into(),
+            description: "Flushes cached basket entries.".into(),
+            enabled: true,
+        });
+    }
+    crate::pages::resources::show(app, "basket-api-tqnvbxka");
+}
+
+pub fn resources_graph_inspector(app: &mut App) {
+    app.pages.resources.mode = crate::pages::resources::Mode::Graph;
+    crate::pages::resources::show(app, "catalog-api-mwrzdptc");
+}
+
+pub fn resources_empty(app: &mut App) {
+    app.apply(Event::Resources { path: SHOP.into(), resources: Vec::new() });
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_starting(app: &mut App) {
+    app.apply(Event::AppHosts(vec![AppHost {
+        path: SHOP.into(),
+        state: AppHostState::Starting,
+        sdk_version: Some("13.6.0".into()),
+        ..AppHost::default()
+    }]));
+    app.apply(Event::Resources { path: SHOP.into(), resources: Vec::new() });
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_failed(app: &mut App) {
+    app.select_app_host(Some(LAB.into()));
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_loading(app: &mut App) {
+    app.aspire.loaded = false;
+    app.aspire.app_hosts.clear();
+    app.navigate(Route::Resources);
 }
 
 #[cfg(test)]

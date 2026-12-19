@@ -13,6 +13,7 @@ use crate::{demo, store, theme, ui};
 
 const APP_ID: &str = "dev.innovate.Innovate";
 const SIZE: (f32, f32) = (1280.0, 800.0);
+const ICON: &[u8] = include_bytes!("../assets/icon.png");
 const FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/Geist.ttf"), include_bytes!("../assets/fonts/GeistMono.ttf")];
 
 /// States worth a snapshot, for `--scene` and the tests.
@@ -50,6 +51,25 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("images-empty", demo::open_images_empty),
     ("volumes-loading", demo::open_volumes_loading),
     ("networks-unavailable", demo::open_networks_unavailable),
+    ("overview-healthy", demo::overview_healthy),
+    ("overview-first-run", demo::overview_first_run),
+    ("palette", demo::palette),
+    ("palette-search", demo::palette_search),
+    ("settings-notices", demo::settings_notices),
+    ("projects-missing-tools", demo::projects_missing_tools),
+    ("projects-empty", demo::projects_empty),
+    ("projects-loading", demo::projects_loading),
+    ("projects-starting", demo::projects_starting),
+    ("projects-new-dialog", demo::projects_new_dialog),
+    ("projects-integration-dialog", demo::projects_integration_dialog),
+    ("projects-discover-dialog", demo::projects_discover_dialog),
+    ("resources-graph", demo::resources_graph),
+    ("resources-inspector", demo::resources_inspector),
+    ("resources-graph-inspector", demo::resources_graph_inspector),
+    ("resources-empty", demo::resources_empty),
+    ("resources-starting", demo::resources_starting),
+    ("resources-failed", demo::resources_failed),
+    ("resources-loading", demo::resources_loading),
 ];
 
 pub fn spec() -> AppSpec<App> {
@@ -76,6 +96,9 @@ pub fn run() {
     }
 
     rune::set_app_id(APP_ID);
+    if let Err(error) = rune::set_app_icon(ICON) {
+        tracing::debug!(%error, "this system takes its icon from the installed app instead");
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {

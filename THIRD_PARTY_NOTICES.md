@@ -1,6 +1,6 @@
 # Third-party notices
 
-Innovate is MIT licensed. It bundles these works under their own licences.
+Innovate is MIT licensed. It bundles these works under their own licenses.
 
 ## Geist and Geist Mono
 
@@ -29,5 +29,5 @@ The icons in `crates/innovate/src/icons.rs` follow Lucide's designs (https://luc
 
 ## Rust crates
 
-Each crate's licence is in its source, and `cargo tree` lists them. The UI is
+Each crate's license is in its source, and `cargo tree` lists them. The UI is
 [Rune](https://github.com/anomalyco/rune), MIT licensed.
