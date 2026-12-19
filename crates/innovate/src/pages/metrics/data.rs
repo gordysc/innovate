@@ -463,6 +463,12 @@ fn summarize(values: &[f32]) -> (Option<f64>, Option<f64>, Option<f64>, Option<f
     if count == 0 { (None, None, None, None) } else { (latest, Some(min), Some(sum / count as f64), Some(max)) }
 }
 
+/// Orders rows by bucket, not by the clock text in them, which starts over at midnight.
+fn newest_first(mut rows: Vec<(usize, ValueRow)>) -> Vec<ValueRow> {
+    rows.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| natural_cmp(&x.series, &y.series)));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 fn build_gauge_plot(
     instrument: &Instrument,
     groups: &[(String, Vec<&MetricSeries>)],
@@ -473,7 +479,7 @@ fn build_gauge_plot(
     let n = buckets.len();
     let multi = groups.len() > 1;
     let mut chart_series = Vec::with_capacity(groups.len());
-    let mut rows = Vec::new();
+    let mut rows: Vec<(usize, ValueRow)> = Vec::new();
 
     for (name, members) in groups {
         let mut sums = vec![0.0_f64; n];
@@ -510,17 +516,14 @@ fn build_gauge_plot(
 
         for (b, &v) in values.iter().enumerate().rev() {
             if v.is_finite() {
-                rows.push(ValueRow {
-                    time: labels[b].clone(),
-                    series: name.clone(),
-                    cells: vec![format_unit_value(f64::from(v), &instrument.unit)],
-                });
+                let cells = vec![format_unit_value(f64::from(v), &instrument.unit)];
+                rows.push((b, ValueRow { time: labels[b].clone(), series: name.clone(), cells }));
             }
         }
     }
 
     let headers = if multi { vec!["Time", "Series", "Value"] } else { vec!["Time", "Value"] };
-    MetricPlot { labels: labels.to_vec(), series: chart_series, headers, rows, is_rate: false, is_count: false }
+    MetricPlot { labels: labels.to_vec(), series: chart_series, headers, rows: newest_first(rows), is_rate: false, is_count: false }
 }
 
 fn build_counter_plot(
@@ -534,7 +537,7 @@ fn build_counter_plot(
     let n = buckets.len();
     let multi = groups.len() > 1;
     let mut chart_series = Vec::with_capacity(groups.len());
-    let mut rows = Vec::new();
+    let mut rows: Vec<(usize, ValueRow)> = Vec::new();
 
     for (name, members) in groups {
         let mut total_per_bucket = vec![0.0_f64; n];
@@ -589,13 +592,20 @@ fn build_counter_plot(
             if total_seen[b] || rate_seen[b] {
                 let r_str = if rate_seen[b] { format_rate_value(f64::from(rate_vals[b]), &instrument.unit) } else { "—".to_owned() };
                 let t_str = if total_seen[b] { format_unit_value(f64::from(total_vals[b]), &instrument.unit) } else { "—".to_owned() };
-                rows.push(ValueRow { time: labels[b].clone(), series: name.clone(), cells: vec![r_str, t_str] });
+                rows.push((b, ValueRow { time: labels[b].clone(), series: name.clone(), cells: vec![r_str, t_str] }));
             }
         }
     }
 
     let headers = if multi { vec!["Time", "Series", "Rate", "Total"] } else { vec!["Time", "Rate", "Total"] };
-    MetricPlot { labels: labels.to_vec(), series: chart_series, headers, rows, is_rate: mode == CounterMode::Rate, is_count: false }
+    MetricPlot {
+        labels: labels.to_vec(),
+        series: chart_series,
+        headers,
+        rows: newest_first(rows),
+        is_rate: mode == CounterMode::Rate,
+        is_count: false,
+    }
 }
 
 fn histogram_delta(prev: Option<&MetricPoint>, curr: &MetricPoint) -> Option<(Vec<u64>, Vec<f64>, u64)> {
@@ -622,7 +632,7 @@ fn build_histogram_plot(
     let n = buckets.len();
     let multi = groups.len() > 1;
     let mut chart_series = Vec::new();
-    let mut rows = Vec::new();
+    let mut rows: Vec<(usize, ValueRow)> = Vec::new();
 
     for (name, members) in groups {
         let mut bucket_counts: Vec<Vec<u64>> = vec![Vec::new(); n];
@@ -691,18 +701,21 @@ fn build_histogram_plot(
         for b in (0..n).rev() {
             if bucket_seen[b] {
                 let fmt_p = |v: f32| if v.is_finite() { format_unit_value(f64::from(v), &instrument.unit) } else { "—".to_owned() };
-                rows.push(ValueRow {
-                    time: labels[b].clone(),
-                    series: name.clone(),
-                    cells: vec![fmt_p(p50[b]), fmt_p(p90[b]), fmt_p(p99[b]), format::thousands(bucket_total[b] as usize)],
-                });
+                let cells = vec![fmt_p(p50[b]), fmt_p(p90[b]), fmt_p(p99[b]), format::thousands(bucket_total[b] as usize)];
+                rows.push((b, ValueRow { time: labels[b].clone(), series: name.clone(), cells }));
             }
         }
     }
 
-    rows.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| natural_cmp(&a.series, &b.series)));
     let headers = if multi { vec!["Time", "Series", "p50", "p90", "p99", "Count"] } else { vec!["Time", "p50", "p90", "p99", "Count"] };
-    MetricPlot { labels: labels.to_vec(), series: chart_series, headers, rows, is_rate: false, is_count: mode == HistogramMode::Count }
+    MetricPlot {
+        labels: labels.to_vec(),
+        series: chart_series,
+        headers,
+        rows: newest_first(rows),
+        is_rate: false,
+        is_count: mode == HistogramMode::Count,
+    }
 }
 
 #[cfg(test)]

@@ -157,6 +157,7 @@ struct ListSyncKey {
     errors_only: bool,
     min_duration_ms: Option<u64>,
     sort: Option<(String, SortDir)>,
+    paused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,7 +176,8 @@ pub struct State {
     pub errors_only: bool,
     pub min_duration_ms: Option<u64>,
     pub duration_picker: SelectState,
-    pub paused: bool,
+    /// While paused, the IDs of the traces that were there when it began.
+    pub paused: Option<HashSet<String>>,
     /// Trace currently open in the waterfall (`None` shows the traces table).
     pub open_trace: Option<String>,
     /// Span selected in the waterfall inspector.
@@ -208,7 +210,7 @@ impl Default for State {
             errors_only: false,
             min_duration_ms: None,
             duration_picker: SelectState::default(),
-            paused: false,
+            paused: None,
             open_trace: None,
             open_span: None,
             collapsed: HashSet::new(),
@@ -252,7 +254,12 @@ pub fn show_trace(app: &mut App, trace_id: &str, span_id: Option<&str>) {
 pub fn sync(app: &mut App) {
     let traces = &app.aspire.traces;
 
-    if !app.pages.traces.paused {
+    // A pause belongs to the AppHost it was made on.
+    if app.pages.traces.list_key.as_ref().is_some_and(|key| key.host != app.aspire.selected) {
+        app.pages.traces.paused = None;
+    }
+    // Rows are indexes, and new traces go in front, so they need rebuilding while paused too.
+    {
         let total_spans: usize = traces.iter().map(|t| t.spans.len()).sum();
         let total_errors: usize = traces.iter().map(|t| t.errors).sum();
         let sort = app.pages.traces.table.sort().map(|(c, d)| (c.to_owned(), d));
@@ -269,6 +276,7 @@ pub fn sync(app: &mut App) {
             errors_only: app.pages.traces.errors_only,
             min_duration_ms: app.pages.traces.min_duration_ms,
             sort: sort.clone(),
+            paused: app.pages.traces.paused.is_some(),
         };
 
         if app.pages.traces.list_key.as_ref() != Some(&key) {
@@ -297,6 +305,9 @@ pub fn sync(app: &mut App) {
                 min_duration_ms: page.min_duration_ms,
             };
             let mut rows = filter_traces(traces, &filter);
+            if let Some(held) = &page.paused {
+                rows.retain(|&i| held.contains(&traces[i].id));
+            }
             if let Some((col, dir)) = &sort {
                 let is_default = col == "time" && *dir == SortDir::Descending;
                 if !is_default {
@@ -393,7 +404,7 @@ fn list_page(app: &App, ui: &mut Ui) -> PageView {
     let total = app.aspire.traces.len();
     let shown = page.rows.len();
 
-    let subtitle = if page.paused {
+    let subtitle = if page.paused.is_some() {
         format!("{} · paused", format::count(shown, "trace"))
     } else if total == 0 {
         String::new()
@@ -432,13 +443,13 @@ fn list_page(app: &App, ui: &mut Ui) -> PageView {
     if !subtitle.is_empty() {
         pv = pv.subtitle(subtitle);
     }
-    let pause_btn = if page.paused {
+    let pause_btn = if page.paused.is_some() {
         Button::new("Resume")
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Regular)
             .leading_with(|c| icon(&icons::PLAY, 14.0).color(c))
             .on_press(|s: &mut App| {
-                s.pages.traces.paused = false;
+                s.pages.traces.paused = None;
                 s.pages.traces.list_key = None;
                 s.changed();
             })
@@ -450,7 +461,7 @@ fn list_page(app: &App, ui: &mut Ui) -> PageView {
             .control_size(ControlSize::Regular)
             .leading_with(|c| icon(&icons::PAUSE, 14.0).color(c))
             .on_press(|s: &mut App| {
-                s.pages.traces.paused = true;
+                s.pages.traces.paused = Some(s.aspire.traces.iter().map(|t| t.id.clone()).collect());
                 s.changed();
             })
             .build(k)
@@ -1273,6 +1284,7 @@ fn span_inspector(app: &App, trace: &Trace, k: &Kit) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
+    use innovate_core::Event;
     use jiff::Timestamp;
 
     use super::*;
@@ -1307,6 +1319,26 @@ mod tests {
         assert_eq!(filter_traces(&traces, &TraceFilter { min_duration_ms: Some(100), ..base }), [1]);
         assert_eq!(filter_traces(&traces, &TraceFilter { resource: Some("postgres"), ..base }), [1]);
         assert_eq!(filter_traces(&traces, &TraceFilter { query: "db1", ..base }), [1]);
+    }
+
+    #[test]
+    fn paused_list_keeps_its_traces_while_new_ones_arrive() {
+        let mut app = demo::app(Backend::Null);
+        app.navigate(Route::Traces);
+        let shown = |app: &App| (0..app.pages.traces.rows.len()).filter_map(|i| trace_at(app, i)).map(|t| t.id.clone()).collect::<Vec<_>>();
+        let before = shown(&app);
+        app.pages.traces.paused = Some(app.aspire.traces.iter().map(|t| t.id.clone()).collect());
+
+        let mut span = make_span("newest", "s1", None, 0, 5, false);
+        span.start = app.now + SignedDuration::from_secs(60);
+        span.end = span.start + SignedDuration::from_millis(5);
+        app.apply(Event::Spans { path: demo::SHOP.into(), reset: false, spans: vec![span] });
+        assert_eq!(app.aspire.traces[0].id, "newest");
+        assert_eq!(shown(&app), before);
+
+        app.pages.traces.paused = None;
+        app.changed();
+        assert_eq!(shown(&app).first().map(String::as_str), Some("newest"));
     }
 
     #[test]

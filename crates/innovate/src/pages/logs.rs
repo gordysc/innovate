@@ -259,6 +259,10 @@ pub fn show_for_trace(app: &mut App, trace_id: &str) {
 }
 
 pub fn sync(app: &mut App) {
+    // A pause belongs to the AppHost it was made on.
+    if app.pages.logs.sync_key.as_ref().is_some_and(|key| key.host != app.aspire.selected) {
+        app.pages.logs.paused = false;
+    }
     let logs = &app.aspire.logs;
     let first_id = logs.front().map(|e| e.id);
     let last_id = logs.back().map(|e| e.id);
@@ -613,7 +617,7 @@ fn filters_bar(app: &App, ui: &mut Ui) -> El {
 
     let mut chips = row().w_full().gap(6.0).center_y().flex_wrap();
     if let Some(tid) = &page.trace_filter {
-        let short = &tid[..tid.len().min(12)];
+        let short: String = tid.chars().take(12).collect();
         chips = chips.child(filter_chip(k, &format!("Trace {short}…"), "trace-chip", |s: &mut App| {
             s.pages.logs.trace_filter = None;
             s.changed();

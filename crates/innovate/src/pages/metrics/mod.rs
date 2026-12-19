@@ -119,6 +119,8 @@ pub fn show_for_resource(app: &mut App, name: &str) {
 fn select_instrument_state(page: &mut State, id: Option<InstrumentId>) {
     if page.selected != id {
         page.selected = id;
+        // There is nothing to hold still for another instrument.
+        page.paused = false;
         page.attr_filters.clear();
         page.attr_pickers.clear();
         page.split_by = SplitBy::Combined;
@@ -185,11 +187,7 @@ pub fn sync(app: &mut App) {
         page.list_key = Some(list_key);
     }
 
-    // 2. Recompute chart & table plot only when metric data or chart controls change (and not paused).
-    if app.pages.metrics.paused {
-        return;
-    }
-
+    // 2. Recompute chart & table plot only when metric data or chart controls change. A pause stops the data, not the controls.
     let selected = app.pages.metrics.selected.clone();
     let active_metric: Option<&MetricData> = app.aspire.metric.as_ref().filter(|m| selected.as_ref() == Some(&m.id));
     let (metric_id, series_len, point_count, last_end) = active_metric.map_or((None, 0, 0, None), |m| {
@@ -542,6 +540,7 @@ fn controls_strip(app: &App, inst: &Instrument, ui: &mut Ui) -> El {
         .on_choose(|s: &mut App, id, _| {
             if let Ok(secs) = id.parse::<u32>() {
                 s.pages.metrics.window_seconds = secs;
+                s.pages.metrics.paused = false;
                 s.pages.metrics.chart_hover = None;
                 s.changed();
             }
@@ -846,5 +845,20 @@ mod tests {
         app.apply(Event::Metric { path: demo::SHOP.into(), data: demo::metric(&inst, 300) });
         assert!(!app.pages.metrics.plot.series.is_empty());
         assert!(!app.pages.metrics.plot.rows.is_empty());
+    }
+
+    #[test]
+    fn chart_controls_work_while_paused() {
+        let mut app = demo::app(Backend::Null);
+        app.navigate(Route::Metrics);
+        let counter = app.aspire.instruments.iter().find(|i| i.kind == InstrumentKind::Counter).expect("a counter").clone();
+        select_instrument_state(&mut app.pages.metrics, Some(counter.id.clone()));
+        app.apply(Event::Metric { path: demo::SHOP.into(), data: demo::metric(&counter, 300) });
+        assert!(app.pages.metrics.plot.is_rate);
+
+        app.pages.metrics.paused = true;
+        app.pages.metrics.counter_mode = CounterMode::Total;
+        app.changed();
+        assert!(!app.pages.metrics.plot.is_rate && !app.pages.metrics.plot.rows.is_empty());
     }
 }

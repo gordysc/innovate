@@ -90,7 +90,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let mut title =
         row().gap(8.0).center_y().min_w(0.0).child(text(page.title).key("page-title").font(k.ty.ui_medium).color(k.c.text_base));
     if let Some(subtitle) = page.subtitle {
-        title = title.child(text(subtitle).key("page-subtitle").font(k.ty.ui).color(k.c.text_muted).truncate());
+        title = title.child(text(subtitle).key("page-subtitle").font(k.ty.ui).color(k.c.text_muted).truncate().shrink().min_w(0.0));
     }
     let toolbar = page.actions.into_iter().fold(Toolbar::new().leading(title), Toolbar::trailing);
 
