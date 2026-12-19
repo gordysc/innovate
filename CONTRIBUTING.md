@@ -25,7 +25,9 @@ The user and architecture docs live in `docs/` (`make docs/dev` to work on them)
   `fix(logs): keep the scroll position when filtering`. Pull requests are squashed, so the title
   becomes the commit.
 - Add a snapshot in light and dark for anything visible.
-- Greptile reviews every pull request. Answer what it finds: a fix, or why not.
+- Greptile does not review a pull request when you open it, because each review costs money. If a
+  change needs a review, ask the owner to start one. Answer each comment that Greptile makes: make
+  a fix, or say why you did not.
 
 ## Tests against real tools
 
