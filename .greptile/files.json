@@ -1,0 +1,1 @@
+{ "files": [{ "path": "AGENTS.md", "description": "Architecture and rules" }, { "path": "crates/innovate-core/src/message.rs", "description": "The contract between the UI and the backends" }] }
