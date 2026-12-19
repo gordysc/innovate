@@ -1095,3 +1095,7 @@ mod tests {
         assert!(app.pages.logs.rows.iter().all(|&i| app.aspire.logs[i].trace_id.as_deref() == Some(trace_id.as_str())));
     }
 }
+
+pub fn show_for_resource(app: &mut App, _name: &str) {
+    app.navigate(crate::app::Route::Logs);
+}

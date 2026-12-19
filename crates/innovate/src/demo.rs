@@ -78,6 +78,7 @@ pub fn events() -> Vec<Event> {
         Event::Instruments { path: path(), instruments: instruments() },
         Event::Metric { path: path(), data: metric(&instruments()[0], 900) },
         Event::Doctor(doctor()),
+        Event::Integrations(demo_integrations()),
     ]);
     events
 }
@@ -102,18 +103,134 @@ pub fn open_container(app: &mut App, tab: Tab) {
             gateway: "172.20.0.1".into(),
             ..Endpoint::default()
         }],
-        raw_json: "{\n  \"Id\": \"demo\"\n}".into(),
+        raw_json: "{\n  \"Id\": \"cache-ybrunmvh\",\n  \"Name\": \"/cache-ybrunmvh\",\n  \"Config\": {\n    \"Image\": \"docker.io/library/redis:8.2\",\n    \"WorkingDir\": \"/data\",\n    \"Cmd\": [\"redis-server\", \"--appendonly\", \"yes\"]\n  },\n  \"State\": {\n    \"Status\": \"running\",\n    \"Running\": true,\n    \"Pid\": 4182\n  },\n  \"NetworkSettings\": {\n    \"IPAddress\": \"172.20.0.2\"\n  }\n}".into(),
         ..ContainerDetails::default()
     })));
     let lines = [
-        "\x1b[2m1:C\x1b[0m oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo",
-        "\x1b[2m1:C\x1b[0m Redis version=8.2.1, bits=64, commit=00000000, modified=0, pid=1, just started",
-        "\x1b[2m1:M\x1b[0m \x1b[33m# Warning: no config file specified, using the default config\x1b[0m",
-        "\x1b[2m1:M\x1b[0m Running mode=standalone, port=6379.",
-        "\x1b[2m1:M\x1b[0m \x1b[32m* Ready to accept connections tcp\x1b[0m",
+        (2_520, "\x1b[2m1:C\x1b[0m oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo"),
+        (2_519, "\x1b[2m1:C\x1b[0m Redis version=8.2.1, bits=64, commit=00000000, modified=0, pid=1, just started"),
+        (2_519, "\x1b[2m1:M\x1b[0m \x1b[33m# Warning: no config file specified, using the default config\x1b[0m"),
+        (2_518, "\x1b[2m1:M\x1b[0m Running mode=standalone, port=6379."),
+        (2_518, "\x1b[2m1:M\x1b[0m \x1b[32m* Ready to accept connections tcp\x1b[0m"),
     ];
-    let lines = lines.iter().map(|t| LogLine { text: (*t).into(), ..LogLine::default() }).collect();
+    let lines = lines.iter().map(|(secs, t)| LogLine { at: Some(ago(*secs)), text: (*t).into(), ..LogLine::default() }).collect();
     app.apply(Event::ConsoleLines { source: LogSource::Container(id), reset: true, lines });
+}
+
+pub fn container_inspect(app: &mut App) {
+    open_container(app, Tab::Inspect);
+    app.pages.containers.inspect.json_query.replace_text_recorded("redis");
+    app.changed();
+}
+
+pub fn container_logs_search(app: &mut App) {
+    open_container(app, Tab::Logs);
+    app.pages.containers.logs.timestamps = true;
+    app.pages.containers.logs.follow = false;
+    app.pages.containers.logs.at_bottom = false;
+    app.pages.containers.logs.query.replace_text_recorded("Redis");
+    app.changed();
+}
+
+pub fn container_terminal(app: &mut App) {
+    open_container(app, Tab::Terminal);
+    let Some(id) = app.pages.containers.open.clone() else { return };
+    let sess = app.pages.containers.terminal.ensure(&id);
+    sess.log.push("\x1b[1m$ redis-cli ping\x1b[0m\nPONG\n");
+    sess.log.push("\x1b[1m$ cat /missing\x1b[0m\n\x1b[31mcat: /missing: No such file or directory\nExited with code 1\x1b[0m\n");
+    sess.history = vec!["redis-cli ping".into(), "cat /missing".into()];
+    app.changed();
+}
+
+pub fn container_terminal_stopped(app: &mut App) {
+    let Some(id) = app.docker.containers.iter().find(|c| c.state == ContainerState::Exited).map(|c| c.id.clone()) else { return };
+    containers::show(app, &id, Tab::Terminal);
+}
+
+pub fn container_run(app: &mut App) {
+    containers::open_run(app, Some("nginx:1.27-alpine".into()));
+    if let Some(run) = app.pages.containers.run.as_mut() {
+        run.name.replace_text_recorded("docs-preview");
+        run.add_port();
+        run.ports[0].host.replace_text_recorded("8088");
+        run.ports[0].container.replace_text_recorded("80");
+        run.add_env();
+        run.env[0].key.replace_text_recorded("NGINX_PORT");
+        run.env[0].value.replace_text_recorded("80");
+        run.add_mount();
+        run.mounts[0].source.replace_text_recorded("docs_html");
+        run.mounts[0].target.replace_text_recorded("/usr/share/nginx/html");
+        run.mounts[0].read_only = true;
+    }
+    app.changed();
+}
+
+pub fn container_run_pulling(app: &mut App) {
+    containers::open_run(app, Some("postgres:18".into()));
+    let op = app.start("run:postgres:18", "Running postgres:18", |op| DockerCommand::Pull { op, reference: "postgres:18".into() });
+    if let Some(run) = app.pages.containers.run.as_mut() {
+        run.running_op = Some(op);
+    }
+    app.apply(Event::OpProgress { op, fraction: Some(0.64), message: "Pulling layer 3 of 5 · 84 MB of 136 MB".into() });
+}
+
+pub fn container_rename(app: &mut App) {
+    app.navigate(Route::Containers);
+    if let Some(id) = app.docker.containers.iter().find(|c| c.name == "registry").map(|c| c.id.clone()) {
+        containers::open_rename(app, &id);
+    }
+}
+
+pub fn container_bulk(app: &mut App) {
+    app.navigate(Route::Containers);
+    for c in app.docker.containers.iter().take(2) {
+        app.pages.containers.checked.insert(c.id.clone());
+    }
+    app.changed();
+}
+
+pub fn containers_empty(app: &mut App) {
+    app.apply(Event::Containers(Vec::new()));
+    app.navigate(Route::Containers);
+}
+
+pub fn containers_loading(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Connecting));
+    app.navigate(Route::Containers);
+}
+
+pub fn compose_no_config(app: &mut App) {
+    let mut list = app.docker.containers.clone();
+    let mut labels = BTreeMap::new();
+    labels.insert(Owner::COMPOSE_PROJECT_LABEL.into(), "analytics".into());
+    labels.insert(Owner::COMPOSE_SERVICE_LABEL.into(), "worker".into());
+    list.push(Container {
+        id: id("analytics-worker-1"),
+        name: "analytics-worker-1".into(),
+        image: "python:3.13-slim".into(),
+        state: ContainerState::Exited,
+        status: "Exited (0)".into(),
+        created: Some(ago(7_200)),
+        labels,
+        owner: Owner::Compose { project: "analytics".into(), service: "worker".into() },
+        ..Container::default()
+    });
+    app.apply(Event::Containers(list));
+    app.navigate(Route::Compose);
+}
+
+pub fn compose_empty(app: &mut App) {
+    let non_compose = app.docker.containers.iter().filter(|c| !matches!(c.owner, Owner::Compose { .. })).cloned().collect();
+    app.apply(Event::Containers(non_compose));
+    app.navigate(Route::Compose);
+}
+
+pub fn compose_unavailable(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.".into(),
+        hint: "Start Docker Desktop or the docker service, then try again.".into(),
+    }));
+    app.navigate(Route::Compose);
 }
 
 /// Work in progress, with a notice of something finished and something failed.
@@ -127,6 +244,193 @@ pub fn activity(app: &mut App) {
         "Starting blog-web-1 failed",
         Some("Ports are not available: 8080 is already in use.".into()),
     );
+}
+
+pub fn open_image(app: &mut App, tab: crate::pages::images::Tab) {
+    let Some(id) = app.docker.images.iter().find(|img| img.tags.iter().any(|t| t.contains("postgres:17.6"))).map(|img| img.id.clone())
+    else {
+        return;
+    };
+    crate::pages::images::show(app, &id);
+    app.pages.images.tab = tab;
+    let short = short_id(&id);
+    app.apply(Event::ImageDetails(Box::new(ImageDetails {
+        id: id.clone(),
+        os: "linux".into(),
+        arch: "amd64".into(),
+        author: "PostgreSQL Docker Community".into(),
+        entrypoint: vec!["docker-entrypoint.sh".into()],
+        cmd: vec!["postgres".into()],
+        env: vec![
+            ("PATH".into(), "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin".into()),
+            ("GOSU_VERSION".into(), "1.17".into()),
+            ("LANG".into(), "en_US.utf8".into()),
+            ("PG_MAJOR".into(), "17".into()),
+            ("PGDATA".into(), "/var/lib/postgresql/data".into()),
+        ],
+        exposed_ports: vec!["5432/tcp".into()],
+        working_dir: "/".into(),
+        user: "postgres".into(),
+        layers: vec![
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  CMD [\"postgres\"]".into(), size: 0, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  EXPOSE 5432".into(), size: 0, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  ENTRYPOINT [\"docker-entrypoint.sh\"]".into(), size: 0, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "COPY docker-entrypoint.sh /usr/local/bin/ # buildkit".into(), size: 12_800, comment: String::new() },
+            ImageLayer { created: Some(ago(25 * 86_400)), created_by: "/bin/sh -c #(nop)  ENV PGDATA=/var/lib/postgresql/data".into(), size: 0, comment: String::new() },
+            ImageLayer {
+                created: Some(ago(25 * 86_400)),
+                created_by: "RUN |1 PG_MAJOR=17 /bin/sh -c set -eux; apt-get update; apt-get install -y --no-install-recommends postgresql-17 postgresql-contrib-17; rm -rf /var/lib/apt/lists/* # buildkit".into(),
+                size: 298_000_000,
+                comment: String::new(),
+            },
+            ImageLayer {
+                created: Some(ago(25 * 86_400)),
+                created_by: "/bin/sh -c set -eux; apt-get update; apt-get install -y --no-install-recommends locales ca-certificates; localedef -i en_US -f UTF-8 en_US.UTF-8".into(),
+                size: 62_000_000,
+                comment: String::new(),
+            },
+            ImageLayer { created: Some(ago(29 * 86_400)), created_by: "ADD debian-bookworm-slim.tar.xz / # buildkit".into(), size: 78_000_000, comment: String::new() },
+        ],
+        raw_json: format!("{{\n  \"Id\": \"{id}\",\n  \"RepoTags\": [\n    \"docker.io/library/postgres:17.6\"\n  ],\n  \"Os\": \"linux\",\n  \"Architecture\": \"amd64\",\n  \"Size\": 438000000,\n  \"ShortId\": \"{short}\"\n}}"),
+    })));
+}
+
+pub fn open_image_pull(app: &mut App) {
+    app.navigate(Route::Images);
+    crate::pages::images::open_pull(app);
+    app.pages.images.pull.reference.replace_text_recorded("postgres:18");
+    let op = app.start("postgres:18", "Pulling postgres:18", |op| DockerCommand::Pull { op, reference: "postgres:18".into() });
+    app.pages.images.pull.op = Some(op);
+    app.apply(Event::OpProgress { op, fraction: Some(0.62), message: "Downloading layer 3/5 — 84 MB of 136 MB".into() });
+}
+
+pub fn open_image_prune(app: &mut App) {
+    app.navigate(Route::Images);
+    crate::pages::images::open_prune(app);
+    app.pages.images.prune.all = true;
+    app.changed();
+}
+
+pub fn open_volume(app: &mut App) {
+    if let Some(vol) = app.docker.volumes.iter_mut().find(|v| v.name == "shop-postgres-data") {
+        vol.labels.insert("com.innovate.env".into(), "development".into());
+        vol.labels.insert("com.innovate.backup".into(), "daily".into());
+        vol.options.insert("type".into(), "ext4".into());
+        vol.options.insert("o".into(), "noatime".into());
+    }
+    crate::pages::volumes::show(app, "shop-postgres-data");
+}
+
+pub fn open_volume_create(app: &mut App) {
+    app.navigate(Route::Volumes);
+    crate::pages::volumes::open_create(app);
+    app.pages.volumes.create.name.replace_text_recorded("shop-uploads");
+    app.pages
+        .volumes
+        .create
+        .labels
+        .push(crate::pages::volumes::LabelEntry { key: rune::TextEdit::new("app"), value: rune::TextEdit::new("shop") });
+    app.changed();
+}
+
+pub fn open_volume_prune(app: &mut App) {
+    app.navigate(Route::Volumes);
+    crate::pages::volumes::open_prune(app);
+    app.pages.volumes.prune.include_named = true;
+    app.changed();
+}
+
+pub fn open_volumes_unmeasured(app: &mut App) {
+    for v in &mut app.docker.volumes {
+        v.size = None;
+    }
+    app.navigate(Route::Volumes);
+}
+
+pub fn open_network(app: &mut App) {
+    if let Some(net) = app.docker.networks.iter_mut().find(|n| n.name == "aspire-session-network-Shop") {
+        net.labels.insert("com.microsoft.developer.aspire.session".into(), "Shop".into());
+    }
+    crate::pages::networks::show(app, "aspire-session-network-Shop");
+}
+
+pub fn open_network_builtin(app: &mut App) {
+    crate::pages::networks::show(app, "bridge");
+}
+
+pub fn open_network_create(app: &mut App) {
+    app.navigate(Route::Networks);
+    crate::pages::networks::open_create(app);
+    app.pages.networks.create.name.replace_text_recorded("shop-internal");
+    app.pages.networks.create.subnet.replace_text_recorded("172.28.0.0/16");
+    app.pages.networks.create.internal = true;
+    app.changed();
+}
+
+pub fn open_images_empty(app: &mut App) {
+    app.apply(Event::Images(Vec::new()));
+    app.navigate(Route::Images);
+}
+
+pub fn open_volumes_loading(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Connecting));
+    app.navigate(Route::Volumes);
+}
+
+pub fn open_networks_unavailable(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "connect: no such file or directory (/var/run/docker.sock)".into(),
+        hint: "Start Docker Desktop or the dockerd service, then try again.".into(),
+    }));
+    app.navigate(Route::Networks);
+}
+
+/// Overview when nothing is failing or unhealthy.
+pub fn overview_healthy(app: &mut App) {
+    app.aspire.app_hosts.retain(|h| h.state != AppHostState::Failed);
+    app.aspire.resources.retain(|r| r.condition() != Condition::Failed);
+    for c in &mut app.docker.containers {
+        if c.health == Some(Health::Unhealthy) {
+            c.health = Some(Health::Healthy);
+        }
+    }
+    app.aspire.logs.retain(|l| l.severity < Severity::Error);
+    app.navigate(Route::Overview);
+}
+
+/// First run, before Docker or Aspire (.NET 11) is set up.
+pub fn overview_first_run(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.".into(),
+        hint: "Start Docker Desktop or the Docker daemon, then check again.".into(),
+    }));
+    app.apply(Event::Tools(ToolStatus::Missing {
+        missing: ".NET 11 SDK and Aspire CLI".into(),
+        help: "Install the .NET 11 SDK and run `dotnet tool install -g aspire` to manage AppHosts.".into(),
+    }));
+    app.select_app_host(None);
+    app.apply(Event::AppHosts(Vec::new()));
+    app.navigate(Route::Overview);
+}
+
+/// Command palette open with recent items ready.
+pub fn palette(app: &mut App) {
+    app.navigate(Route::Overview);
+    app.palette.record_recent("page:Containers");
+    app.palette.record_recent("page:Logs");
+    app.palette.open_with("");
+}
+
+/// Command palette filtered by a fuzzy query with matched letters marked.
+pub fn palette_search(app: &mut App) {
+    app.navigate(Route::Overview);
+    app.palette.open_with("cache");
+}
+
+/// Settings with third-party notices expanded.
+pub fn settings_notices(app: &mut App) {
+    app.pages.settings.notices_open = true;
+    app.navigate(Route::Settings);
 }
 
 // Docker
@@ -995,6 +1299,130 @@ pub fn metrics_loading(app: &mut App) {
 pub fn metrics_empty(app: &mut App) {
     app.navigate(Route::Metrics);
     app.apply(Event::Instruments { path: SHOP.into(), instruments: Vec::new() });
+}
+
+fn demo_integrations() -> Vec<Integration> {
+    [
+        ("Redis", "Aspire.Hosting.Redis", "13.6.0"),
+        ("Redis", "Aspire.Hosting.Redis", "13.5.2"),
+        ("PostgreSQL", "Aspire.Hosting.PostgreSQL", "13.6.0"),
+        ("RabbitMQ", "Aspire.Hosting.RabbitMQ", "13.6.0"),
+        ("SQL Server", "Aspire.Hosting.SqlServer", "13.6.0"),
+        ("MongoDB", "Aspire.Hosting.MongoDB", "13.6.0"),
+        ("Kafka", "Aspire.Hosting.Kafka", "13.6.0"),
+        ("Azure Storage", "Aspire.Hosting.Azure.Storage", "13.6.0"),
+    ]
+    .into_iter()
+    .map(|(name, package, version)| Integration { name: name.into(), package: package.into(), version: version.into() })
+    .collect()
+}
+
+pub fn projects_missing_tools(app: &mut App) {
+    app.apply(Event::Tools(ToolStatus::Missing {
+        missing: ".NET 11 SDK and Aspire CLI".into(),
+        help: "Install the .NET 11 SDK and run `curl -sSL https://aspire.dev/install.sh | bash` to add the Aspire CLI to your PATH.".into(),
+    }));
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_empty(app: &mut App) {
+    app.apply(Event::AppHosts(Vec::new()));
+    app.select_app_host(None);
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_loading(app: &mut App) {
+    app.aspire.loaded = false;
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_starting(app: &mut App) {
+    app.apply(Event::AppHosts(vec![
+        AppHost { path: SHOP.into(), state: AppHostState::Starting, sdk_version: Some("13.6.0".into()), ..AppHost::default() },
+        AppHost { path: BILLING.into(), sdk_version: Some("13.5.2".into()), ..AppHost::default() },
+    ]));
+    app.navigate(Route::Projects);
+}
+
+pub fn projects_new_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    crate::pages::projects::open_new_project(app);
+    app.pages.projects.new_project.name.replace_text_recorded("Checkout");
+}
+
+pub fn projects_integration_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    crate::pages::projects::open_add_integration(app, SHOP);
+}
+
+pub fn projects_discover_dialog(app: &mut App) {
+    app.navigate(Route::Projects);
+    crate::pages::projects::discovered(
+        app,
+        "/home/dev/src/Commerce".into(),
+        vec![
+            "/home/dev/src/Commerce/Store.AppHost/Store.AppHost.csproj".into(),
+            "/home/dev/src/Commerce/Warehouse.AppHost/Warehouse.AppHost.csproj".into(),
+            SHOP.into(),
+        ],
+    );
+}
+
+pub fn resources_graph(app: &mut App) {
+    app.pages.resources.mode = crate::pages::resources::Mode::Graph;
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_inspector(app: &mut App) {
+    if let Some(pg) = app.aspire.resources.iter_mut().find(|r| r.name == "postgres-kqzmwtdp") {
+        pg.volumes.push(ResourceVolume {
+            source: "shop-postgres-data".into(),
+            target: "/var/lib/postgresql/data".into(),
+            mount_type: "volume".into(),
+            read_only: false,
+        });
+    }
+    if let Some(basket) = app.aspire.resources.iter_mut().find(|r| r.name == "basket-api-tqnvbxka") {
+        basket.commands.push(ResourceCommand {
+            name: "clear-cache".into(),
+            display_name: "Clear cache".into(),
+            description: "Flushes cached basket entries.".into(),
+            enabled: true,
+        });
+    }
+    crate::pages::resources::show(app, "basket-api-tqnvbxka");
+}
+
+pub fn resources_graph_inspector(app: &mut App) {
+    app.pages.resources.mode = crate::pages::resources::Mode::Graph;
+    crate::pages::resources::show(app, "catalog-api-mwrzdptc");
+}
+
+pub fn resources_empty(app: &mut App) {
+    app.apply(Event::Resources { path: SHOP.into(), resources: Vec::new() });
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_starting(app: &mut App) {
+    app.apply(Event::AppHosts(vec![AppHost {
+        path: SHOP.into(),
+        state: AppHostState::Starting,
+        sdk_version: Some("13.6.0".into()),
+        ..AppHost::default()
+    }]));
+    app.apply(Event::Resources { path: SHOP.into(), resources: Vec::new() });
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_failed(app: &mut App) {
+    app.select_app_host(Some(LAB.into()));
+    app.navigate(Route::Resources);
+}
+
+pub fn resources_loading(app: &mut App) {
+    app.aspire.loaded = false;
+    app.aspire.app_hosts.clear();
+    app.navigate(Route::Resources);
 }
 
 #[cfg(test)]
