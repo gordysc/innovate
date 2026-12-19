@@ -165,10 +165,13 @@ pub fn show(app: &mut App, id: &str) {
 /// Handles completion of a pull started from the Pull dialog.
 pub fn finished(app: &mut App, op: OpId, result: &Result<Option<String>, String>) -> bool {
     let pull = &mut app.pages.images.pull;
-    if !pull.open || pull.op != Some(op) {
+    if pull.op != Some(op) {
         return false;
     }
     pull.op = None;
+    if !pull.open {
+        return false;
+    }
     match result {
         Ok(_) => {
             pull.open = false;

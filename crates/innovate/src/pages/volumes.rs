@@ -849,10 +849,8 @@ fn prune_dialog(app: &App, ui: &mut Ui) {
 
     let warning = if dialog.include_named {
         Callout::danger()
-            .title("Permanent data loss — named volumes included")
-            .description(
-                "Pruning named volumes is the most destructive action in Innovate. Databases, caches and user files in unused named volumes are deleted permanently and cannot be pulled back.",
-            )
+            .title("This deletes data permanently")
+            .description("Databases and files in unused named volumes are deleted for good. Unlike images, they can't be pulled again.")
             .build(k)
     } else {
         Callout::info()
