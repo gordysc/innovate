@@ -142,10 +142,13 @@ impl Default for State {
 
 /// Opens a resource's details from anywhere in the app.
 pub fn show(app: &mut App, name: &str) {
-    let resolved = resolve_resource(&app.aspire.resources, name).map(|r| (r.name.clone(), r.hidden));
-    let target_name = resolved.as_ref().map_or_else(|| name.to_owned(), |(n, _)| n.clone());
-    if resolved.as_ref().is_some_and(|(_, hidden)| *hidden) && !app.settings.show_hidden_resources {
-        app.update_settings(|s| s.show_hidden_resources = true);
+    let resolved = resolve_resource(&app.aspire.resources, name);
+    let target_name = resolved.map_or_else(|| name.to_owned(), |r| r.name.clone());
+    if let Some((hidden, parameter)) = resolved.filter(|r| !app.settings.shows(r)).map(|r| (r.hidden, r.is_parameter())) {
+        app.update_settings(|s| {
+            s.show_hidden_resources |= hidden;
+            s.show_parameters |= parameter;
+        });
     }
     let page = &mut app.pages.resources;
     page.state_filter = StateFilter::All;
@@ -157,11 +160,11 @@ pub fn show(app: &mut App, name: &str) {
 }
 
 pub fn sync(app: &mut App) {
-    let show_hidden = app.settings.show_hidden_resources;
+    let settings = &app.settings;
     let resources = &app.aspire.resources;
     let page = &mut app.pages.resources;
 
-    if !page.kind_filter.is_empty() && !resources.iter().any(|r| r.kind == page.kind_filter) {
+    if !page.kind_filter.is_empty() && !resources.iter().any(|r| r.kind == page.kind_filter && settings.shows(r)) {
         page.kind_filter.clear();
     }
 
@@ -169,7 +172,7 @@ pub fn sync(app: &mut App) {
     let matching: Vec<usize> = (0..resources.len())
         .filter(|&i| {
             let r = &resources[i];
-            if r.hidden && !show_hidden {
+            if !settings.shows(r) {
                 return false;
             }
             if !page.state_filter.matches(r.condition()) {
@@ -331,6 +334,7 @@ pub fn condition_label(r: &Resource) -> String {
         ("Running" | "Active", Some(ResourceHealth::Degraded), _) => "Degraded".to_owned(),
         ("Exited" | "Finished" | "Stopped", _, Some(code)) if code != 0 => format!("Exited ({code})"),
         ("", _, _) => "Not started".to_owned(),
+        ("ValueMissing", _, _) => "Needs a value".to_owned(),
         (state, _, _) => state.to_owned(),
     }
 }
@@ -450,7 +454,7 @@ pub fn view(app: &App, ui: &mut Ui) -> PageView {
     }
 
     let filters = filter_bar(app, ui);
-    let visible_total = app.aspire.resources.iter().filter(|r| app.settings.show_hidden_resources || !r.hidden).count();
+    let visible_total = app.aspire.resources.iter().filter(|r| app.settings.shows(r)).count();
     let body = if visible_total == 0 {
         widgets::empty(k, &icons::RESOURCES, "No resources yet", "Resources appear here as soon as the AppHost starts them.", None)
     } else if page.rows.is_empty() {
@@ -472,8 +476,8 @@ pub fn view(app: &App, ui: &mut Ui) -> PageView {
 
 fn page_subtitle(app: &App) -> String {
     let Some(host) = app.aspire.selected_host() else { return String::new() };
-    let visible = app.aspire.resources.iter().filter(|r| !r.hidden).count();
-    let healthy = app.aspire.resources.iter().filter(|r| !r.hidden && r.condition() == Condition::Healthy).count();
+    let visible = app.aspire.resources.iter().filter(|r| app.settings.shows(r)).count();
+    let healthy = app.aspire.resources.iter().filter(|r| app.settings.shows(r) && r.condition() == Condition::Healthy).count();
     if visible == 0 { host.name().to_owned() } else { format!("{} · {healthy} healthy of {visible}", host.name()) }
 }
 
@@ -528,7 +532,7 @@ fn filter_bar(app: &App, ui: &mut Ui) -> El {
         .key("filter-state");
 
     let mut kinds: BTreeSet<&str> = BTreeSet::new();
-    for r in &app.aspire.resources {
+    for r in app.aspire.resources.iter().filter(|r| app.settings.shows(r)) {
         if !r.kind.is_empty() {
             kinds.insert(r.kind.as_str());
         }
@@ -559,6 +563,15 @@ fn filter_bar(app: &App, ui: &mut Ui) -> El {
         .on_toggle(|s: &mut App| s.update_settings(|cfg| cfg.show_hidden_resources = !cfg.show_hidden_resources))
         .build(k);
 
+    let parameters = app.aspire.resources.iter().filter(|r| r.is_parameter() && !r.hidden).count();
+    let parameter_switch = (parameters > 0).then(|| {
+        Switch::new(app.settings.show_parameters)
+            .key("filter-parameters")
+            .label(format!("Parameters ({parameters})"))
+            .on_toggle(|s: &mut App| s.update_settings(|cfg| cfg.show_parameters = !cfg.show_parameters))
+            .build(k)
+    });
+
     row()
         .w_full()
         .gap(8.0)
@@ -568,7 +581,7 @@ fn filter_bar(app: &App, ui: &mut Ui) -> El {
         .child(state_picker)
         .child(kind_picker)
         .child(el().grow(1.0))
-        .child(hidden_switch)
+        .child(row().gap(16.0).center_y().children(parameter_switch).child(hidden_switch))
 }
 
 fn table_view(app: &App, ui: &mut Ui) -> El {
@@ -859,6 +872,24 @@ mod tests {
         app.pages.resources.kind_filter = "Container".into();
         app.changed();
         assert!(app.pages.resources.rows.iter().all(|r| app.aspire.resources[r.index].kind == "Container"));
+    }
+
+    #[test]
+    fn parameters_stay_out_of_the_way_until_asked_for_or_missing_a_value() {
+        let mut app = demo::app(Backend::Null);
+        app.navigate(Route::Resources);
+        let listed = |app: &App, name: &str| app.pages.resources.rows.iter().any(|r| app.aspire.resources[r.index].name == name);
+        let without = app.pages.resources.rows.len();
+        assert!(!listed(&app, "postgres-password"));
+
+        app.aspire.resources.iter_mut().find(|r| r.name == "postgres-password").expect("parameter").state = "ValueMissing".into();
+        app.changed();
+        assert!(listed(&app, "postgres-password"), "the AppHost is waiting for it");
+        assert_eq!(app.pages.resources.rows.len(), without + 1);
+
+        show(&mut app, "stripe-api-key");
+        assert!(app.settings.show_parameters && !app.settings.show_hidden_resources);
+        assert!(listed(&app, "stripe-api-key"));
     }
 
     #[test]

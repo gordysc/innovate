@@ -15,6 +15,7 @@ Use the filter bar below the toolbar to narrow down resources:
 - **Search**: filters by resource name, display name, type, source, state, or URL. Press <kbd>Esc</kbd> to clear.
 - **State**: filter by **All states**, **Healthy**, **Issues** (failed or degraded), **Pending**, or **Idle**.
 - **Type**: filter by resource kind (such as `Project`, `Container`, or `PostgresDatabase`).
+- **Parameters toggle**: includes parameters, secrets and connection strings, which hold values and don't run. It's off at first, but one that still needs a value always shows. It matches **Show Aspire parameters** in [Settings](/guides/settings).
 - **Hidden toggle**: includes internal Aspire plumbing such as `aspire-dashboard` and rebuilders. This toggle stays synchronized with **Show hidden Aspire resources** in [Settings](/guides/settings).
 
 ## Table view

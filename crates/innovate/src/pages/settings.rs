@@ -133,6 +133,14 @@ fn preferences_section(app: &App, k: &Kit) -> El {
         ),
         toggle_row(
             k,
+            "pref-parameters",
+            "Show Aspire parameters",
+            "Include parameters, secrets and connection strings among the resources. Ones that need a value always show.",
+            s.show_parameters,
+            |app: &mut App| app.update_settings(|s| s.show_parameters = !s.show_parameters),
+        ),
+        toggle_row(
+            k,
             "pref-anon-volumes",
             "Show anonymous volumes",
             "Include unnamed volumes created automatically by Docker in the Volumes list.",

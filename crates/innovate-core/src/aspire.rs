@@ -187,6 +187,12 @@ impl Resource {
         self.property("container.id")
     }
 
+    /// Whether this only holds a value, as parameters, secrets and connection strings do. They never
+    /// run, so they have no console output either.
+    pub fn is_parameter(&self) -> bool {
+        matches!(self.kind.as_str(), "Parameter" | "ConnectionString")
+    }
+
     /// The property called `key`, if it exists and holds JSON text. Numbers, lists and so on give
     /// `None`, just like a missing key.
     pub fn property(&self, key: &str) -> Option<&str> {

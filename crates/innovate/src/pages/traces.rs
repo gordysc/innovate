@@ -278,7 +278,7 @@ pub fn sync(app: &mut App) {
 
         if app.pages.traces.list_key.as_ref() != Some(&key) {
             let mut resource_set = BTreeSet::new();
-            for r in app.aspire.resources.iter().filter(|r| !r.hidden) {
+            for r in app.aspire.resources.iter().filter(|r| !r.hidden && !r.is_parameter()) {
                 resource_set.insert(r.display_name.clone());
             }
             for t in traces {

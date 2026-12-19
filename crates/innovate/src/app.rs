@@ -151,8 +151,10 @@ pub struct Aspire {
     pub traces_revision: u64,
     pub instruments: Vec<Instrument>,
     pub metric: Option<MetricData>,
-    /// Why logs, traces and metrics can't be read.
+    /// Why logs and traces can't be read.
     pub telemetry_error: Option<String>,
+    /// Why metrics can't be read, when only they can't.
+    pub metrics_error: Option<String>,
     pub doctor: Option<Vec<DoctorCheck>>,
     pub integrations: Vec<Integration>,
     /// Folders searched, and the AppHosts found in each.
@@ -203,6 +205,7 @@ impl Aspire {
         self.instruments.clear();
         self.metric = None;
         self.telemetry_error = None;
+        self.metrics_error = None;
         self.integrations.clear();
     }
 
@@ -659,14 +662,22 @@ impl App {
                 self.aspire.telemetry_error = None;
                 self.aspire.push_spans(spans);
             }
-            Event::Instruments { path, instruments } if self.is_selected(&path) => self.aspire.instruments = instruments,
-            Event::Metric { path, data } if self.is_selected(&path) => self.aspire.metric = Some(data),
+            Event::Instruments { path, instruments } if self.is_selected(&path) => {
+                self.aspire.metrics_error = None;
+                self.aspire.instruments = instruments;
+            }
+            Event::Metric { path, data } if self.is_selected(&path) => {
+                self.aspire.metrics_error = None;
+                self.aspire.metric = Some(data);
+            }
+            Event::MetricsUnavailable { path, reason } if self.is_selected(&path) => self.aspire.metrics_error = Some(reason),
             Event::TelemetryUnavailable { path, reason } if self.is_selected(&path) => self.aspire.telemetry_error = Some(reason),
             Event::Resources { .. }
             | Event::Logs { .. }
             | Event::Spans { .. }
             | Event::Instruments { .. }
             | Event::Metric { .. }
+            | Event::MetricsUnavailable { .. }
             | Event::TelemetryUnavailable { .. } => return,
 
             Event::ConsoleLines { source, reset, lines } => {

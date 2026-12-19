@@ -1,6 +1,6 @@
 //! Live console output for the selected AppHost: all resources interleaved or one at a time.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use innovate_core::{LogSource, NoticeLevel, format};
 use rune::{El, Key, TextEdit, Tx, col, el, icon, row, text};
@@ -95,6 +95,13 @@ pub fn sync(app: &mut App) {
             )
         });
 
+    // A resource picked before its first line goes by its full name, which its lines may not.
+    if let Some(picked) = app.pages.console.resource.clone()
+        && line_count != app.pages.console.sync_key.as_ref().map_or(0, |key| key.line_count)
+    {
+        app.pages.console.resource = Some(resolve_console_resource(app, &picked));
+    }
+
     let key = SyncKey {
         host: host.clone(),
         line_count,
@@ -165,35 +172,35 @@ pub fn resolve_console_resource(app: &App, name: &str) -> String {
     name.to_owned()
 }
 
+/// One choice for each name that console lines go by, so that picking any of them finds its lines.
 fn build_resource_choices(app: &App, source: Option<&LogSource>) -> Vec<ResourceChoice> {
-    let mut seen = HashSet::new();
-    let mut display_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for r in app.aspire.resources.iter().filter(|r| !r.hidden) {
-        *display_counts.entry(r.display_name.as_str()).or_default() += 1;
+    let lines = source.and_then(|s| app.consoles.get(s)).map(|c| c.lines());
+    let on_lines: HashSet<&str> = lines.into_iter().flatten().filter_map(|l| l.resource.as_deref()).collect();
+
+    let mut choices: BTreeMap<&str, ResourceChoice> = BTreeMap::new();
+    // Parameters never write anything.
+    for r in app.aspire.resources.iter().filter(|r| !r.hidden && !r.is_parameter()) {
+        // Aspire leaves out the generated part of a name when only one resource has that display name.
+        let id = if on_lines.contains(r.display_name.as_str()) && !on_lines.contains(r.name.as_str()) { &r.display_name } else { &r.name };
+        choices.entry(id).or_insert_with(|| ResourceChoice { id: id.clone(), label: r.display_name.clone(), detail: None });
+    }
+    for name in on_lines {
+        choices.entry(name).or_insert_with(|| {
+            let known = app.aspire.resources.iter().find(|r| r.name == name);
+            ResourceChoice { id: name.to_owned(), label: known.map_or(name, |r| &r.display_name).to_owned(), detail: None }
+        });
     }
 
-    let mut choices = Vec::new();
-    for r in app.aspire.resources.iter().filter(|r| !r.hidden) {
-        if seen.insert(r.name.clone()) {
-            let duplicate = display_counts.get(r.display_name.as_str()).copied().unwrap_or(0) > 1;
-            choices.push(ResourceChoice { id: r.name.clone(), label: r.display_name.clone(), detail: duplicate.then(|| r.name.clone()) });
-        }
-    }
-    if let Some(console) = source.and_then(|s| app.consoles.get(s)) {
-        for line in console.lines() {
-            let Some(name) = &line.resource else { continue };
-            if seen.insert(name.clone()) {
-                let label = app
-                    .aspire
-                    .resources
-                    .iter()
-                    .find(|r| r.name == *name || r.display_name == *name)
-                    .map_or_else(|| name.clone(), |r| r.display_name.clone());
-                choices.push(ResourceChoice { id: name.clone(), label, detail: None });
+    let mut choices: Vec<_> = choices.into_values().collect();
+    choices.sort_by(|a, b| natural_cmp(&a.label, &b.label).then_with(|| natural_cmp(&a.id, &b.id)));
+    // Replicas share a label, so the full name tells them apart.
+    for i in 1..choices.len() {
+        if choices[i - 1].label == choices[i].label {
+            for choice in &mut choices[i - 1..=i] {
+                choice.detail = Some(choice.id.clone());
             }
         }
     }
-    choices.sort_by(|a, b| natural_cmp(&a.label, &b.label).then_with(|| natural_cmp(&a.id, &b.id)));
     choices
 }
 
@@ -513,6 +520,9 @@ fn log_surface(app: &App, ui: &mut Ui) -> El {
 
 #[cfg(test)]
 mod tests {
+    use innovate_core::aspire::Resource;
+    use innovate_core::{Event, LogLine};
+
     use super::*;
     use crate::backend::Backend;
     use crate::demo;
@@ -531,6 +541,32 @@ mod tests {
 
         show_for_resource(&mut app, "ordering-worker-pdkcevwr");
         assert_eq!(app.pages.console.resource.as_deref(), Some("ordering-worker-pdkcevwr"));
+    }
+
+    #[test]
+    fn each_resource_is_offered_once_by_the_name_its_lines_go_by() {
+        let mut app = demo::app(Backend::Null);
+        app.navigate(Route::Console);
+        let all = app.pages.console.choices.len();
+        let line = |resource: &str| LogLine { resource: Some(resource.into()), text: "ready".into(), ..LogLine::default() };
+
+        // Picked before it wrote anything, by its full name.
+        app.pages.console.resource = Some("cache-ybrunmvh".into());
+        app.apply(Event::ConsoleLines { source: LogSource::AppHost(demo::SHOP.into()), reset: false, lines: vec![line("cache")] });
+        let page = &app.pages.console;
+        assert_eq!(page.resource.as_deref(), Some("cache"));
+        assert_eq!(page.choices.iter().filter(|c| c.label == "cache").map(|c| c.id.as_str()).collect::<Vec<_>>(), ["cache"]);
+        assert_eq!(page.choices.len(), all);
+        assert!(page.choices.iter().all(|c| c.detail.is_none()));
+        assert!(app.aspire.resources.iter().filter(|r| r.is_parameter()).all(|p| page.choices.iter().all(|c| c.id != p.name)));
+
+        // Two of the same resource need their full names.
+        let replica = Resource { name: "cache-second".into(), ..app.aspire.resource("cache-ybrunmvh").expect("cache").clone() };
+        app.aspire.resources.push(replica);
+        let lines = vec![line("cache-ybrunmvh"), line("cache-second")];
+        app.apply(Event::ConsoleLines { source: LogSource::AppHost(demo::SHOP.into()), reset: true, lines });
+        let details: Vec<_> = app.pages.console.choices.iter().filter(|c| c.label == "cache").map(|c| c.detail.as_deref()).collect();
+        assert_eq!(details, [Some("cache-second"), Some("cache-ybrunmvh")]);
     }
 
     #[test]

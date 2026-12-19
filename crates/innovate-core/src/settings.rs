@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::aspire::{Condition, Resource};
+
 /// Which colour theme to draw the app in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Appearance {
@@ -33,6 +35,9 @@ pub struct Settings {
     pub selected_app_host: Option<String>,
     /// Whether the Resources and Overview pages include plumbing resources such as the dashboard.
     pub show_hidden_resources: bool,
+    /// Whether the Resources and Overview pages include parameters and connection strings, which hold
+    /// values and don't run.
+    pub show_parameters: bool,
     /// Whether the Volumes page lists anonymous volumes: ones Docker named itself with a long hex ID.
     pub show_anonymous_volumes: bool,
     /// Whether console and log lines wrap instead of scrolling sideways.
@@ -52,6 +57,7 @@ impl Default for Settings {
             app_hosts: Vec::new(),
             selected_app_host: None,
             show_hidden_resources: false,
+            show_parameters: false,
             show_anonymous_volumes: true,
             wrap_logs: false,
             confirm_destructive: true,
@@ -61,6 +67,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Whether the pages that list resources include this one. A parameter that still needs its value
+    /// always shows, because the AppHost is waiting for someone to give it one.
+    pub fn shows(&self, resource: &Resource) -> bool {
+        (self.show_hidden_resources || !resource.hidden)
+            && (self.show_parameters || !resource.is_parameter() || resource.condition() != Condition::Healthy)
+    }
+
     /// How many AppHosts to remember. The oldest ones are dropped past this.
     const MAX_APP_HOSTS: usize = 50;
 

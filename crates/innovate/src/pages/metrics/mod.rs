@@ -261,7 +261,7 @@ pub fn view(app: &App, ui: &mut Ui) -> PageView {
         String::new()
     };
 
-    let gate = widgets::telemetry_gate(app, k);
+    let gate = widgets::metrics_gate(app, k);
     let gated = gate.is_some();
     let body = gate.unwrap_or_else(|| {
         if total == 0 {

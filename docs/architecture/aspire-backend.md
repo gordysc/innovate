@@ -46,7 +46,7 @@ Aspire's dashboard stores OpenTelemetry metrics in a local SQLite WAL database u
 1. **Matching the active run**: scans `~/.aspire/dashboard/runs/*/run.json` for an active run (`EndedAtUtc` empty) whose `ApplicationName` matches the AppHost and whose `StartedAtUtc` is within 60 seconds of the dashboard resource's start time. It never settles on an older ended run when a new start time is known.
 2. **Read-only access**: opens `dashboard.db` with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, a 500 ms busy timeout, and `PRAGMA query_only = ON`, so Innovate can never modify or lock out the dashboard writer.
 3. **Selective 1-second polling**: checks `telemetry_metric_instruments` once per second and emits `Event::Instruments` only when the list changes. It queries `telemetry_metric_points` (converting .NET `DateTime.Ticks` and decoding little-endian histogram `bucket_counts` and `explicit_bounds` BLOBs) **only** for the single instrument currently selected on the [Metrics](/guides/metrics) page.
-4. **Schema resilience**: reads `dashboard_schema.version` (tested against schema version 18). If a future schema version remains table-compatible, queries succeed transparently; if incompatible, Innovate reports the unrecognized schema version cleanly as `Event::TelemetryUnavailable`.
+4. **Schema resilience**: reads `dashboard_schema.version` (tested against 18, from Aspire 13.6, and 31, from Aspire 17). Point times are .NET ticks in the older ones and Unix nanoseconds in the newer ones, and the reader asks the table which it has. A later version that keeps the same tables still works; otherwise Innovate sends `Event::MetricsUnavailable` with the version, and logs and traces carry on.
 
 ## Session lifecycle
 

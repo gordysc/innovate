@@ -290,11 +290,20 @@ pub fn aspire_gate(app: &App, k: &Kit) -> Option<El> {
     }
 }
 
-/// [`aspire_gate`], and a reason when the telemetry can't be read.
+/// [`aspire_gate`], and a reason when logs and traces can't be read.
 pub fn telemetry_gate(app: &App, k: &Kit) -> Option<El> {
     aspire_gate(app, k).or_else(|| {
         let reason = app.aspire.telemetry_error.as_ref()?;
         Some(empty(k, &icons::UNPLUG, "Telemetry isn't available", reason, None))
+    })
+}
+
+/// [`aspire_gate`], and a reason when metrics can't be read. They don't come from where logs and
+/// traces do, so either can fail alone.
+pub fn metrics_gate(app: &App, k: &Kit) -> Option<El> {
+    aspire_gate(app, k).or_else(|| {
+        let reason = app.aspire.metrics_error.as_ref()?;
+        Some(empty(k, &icons::UNPLUG, "Metrics aren't available", reason, None))
     })
 }
 

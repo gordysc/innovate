@@ -536,8 +536,16 @@ pub enum Event {
         /// The instrument's points.
         data: MetricData,
     },
-    /// Why telemetry isn't available, when the AppHost's dashboard can't be read.
+    /// Why logs and traces aren't available, when the AppHost's dashboard can't be read.
     TelemetryUnavailable {
+        /// The AppHost's project path.
+        path: String,
+        /// What to tell the user.
+        reason: String,
+    },
+    /// Why metrics aren't available. They come from the dashboard's database, so they can fail while
+    /// logs and traces still arrive.
+    MetricsUnavailable {
         /// The AppHost's project path.
         path: String,
         /// What to tell the user.
