@@ -11,6 +11,9 @@ use crate::app::{App, Docker};
 use crate::icons;
 use crate::ui::widgets;
 
+/// Stands in for a hidden value.
+const MASK: &str = "••••••••";
+
 pub struct InspectState {
     /// Environment variable keys revealed individually.
     pub revealed: BTreeSet<String>,
@@ -45,10 +48,9 @@ impl InspectState {
 
     pub fn toggle_key(&mut self, key: &str) {
         if self.reveal_all {
-            // Leaving reveal-all hides everything except others? Simpler: switch off reveal_all
-            // and keep nothing hidden except this one if needed, or just toggle off reveal_all.
+            // Nothing is listed one by one while all show, so hiding one hides all.
             self.reveal_all = false;
-            self.revealed.remove(key);
+            self.revealed.clear();
         } else if !self.revealed.remove(key) {
             self.revealed.insert(key.to_owned());
         }
@@ -100,9 +102,14 @@ pub fn sync(state: &mut InspectState, open: Option<&str>, docker: &Docker) {
     if let Some(details) = docker.details(id) {
         let mut hasher = DefaultHasher::new();
         details.raw_json.hash(&mut hasher);
+        state.reveal_all.hash(&mut hasher);
         let fp = (id.to_owned(), hasher.finish());
         if state.json_fingerprint.as_ref() != Some(&fp) {
-            state.json_log = AnsiLog::parse(&details.raw_json);
+            state.json_log = if state.reveal_all {
+                AnsiLog::parse(&details.raw_json)
+            } else {
+                AnsiLog::parse(&mask_env(&details.raw_json, &details.env))
+            };
             state.json_fingerprint = Some(fp);
         }
     } else if state.json_fingerprint.is_some() {
@@ -117,6 +124,14 @@ pub fn sync(state: &mut InspectState, open: Option<&str>, docker: &Docker) {
     } else {
         state.json_active = Some(state.json_active.map_or(0, |i| i.min(state.json_matches.len() - 1)));
     }
+}
+
+/// Hides environment values in the raw JSON, so it shows no more than the list above it does.
+fn mask_env(raw_json: &str, env: &[(String, String)]) -> String {
+    env.iter().filter(|(_, value)| !value.is_empty()).fold(raw_json.to_owned(), |json, (key, value)| {
+        let quoted = |value: &str| serde_json::Value::from(format!("{key}={value}")).to_string();
+        json.replace(&quoted(value), &quoted(MASK))
+    })
 }
 
 pub fn view(app: &App, c: &Container, k: &Kit) -> El {
@@ -141,6 +156,7 @@ pub fn view(app: &App, c: &Container, k: &Kit) -> El {
                     .leading_with(move |ink| icon(glyph, 13.0).color(ink))
                     .on_press(|s: &mut App| {
                         s.pages.containers.inspect.toggle_all();
+                        s.changed();
                     })
                     .build(k)
                     .key("env-reveal-all"),
@@ -265,7 +281,7 @@ fn env_row(key: &str, value: &str, revealed: bool, border_top: bool, k: &Kit) ->
         let color = if value.is_empty() { k.c.text_muted } else { k.c.text_base };
         text(shown).font(k.ty.mono).color(color).wrap_anywhere().selectable(!value.is_empty())
     } else {
-        text("••••••••").font(k.ty.mono).color(k.c.text_muted)
+        text(MASK).font(k.ty.mono).color(k.c.text_muted)
     };
 
     let mut r = row()
@@ -290,6 +306,7 @@ fn env_row(key: &str, value: &str, revealed: bool, border_top: bool, k: &Kit) ->
                 .child(
                     widgets::icon_button(k, eye_icon, eye_help, move |s: &mut App| {
                         s.pages.containers.inspect.toggle_key(&toggle_key);
+                        s.changed();
                     })
                     .key(format!("env-reveal-{key}")),
                 )
@@ -334,4 +351,16 @@ fn label_row(key: &str, value: &str, border_top: bool, k: &Kit) -> El {
         r = r.border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_json_hides_environment_values() {
+        let env = [("PASSWORD".to_owned(), "a\"b=c".to_owned()), ("EMPTY".to_owned(), String::new())];
+        let raw = r#"{"Env": ["PASSWORD=a\"b=c", "EMPTY="], "Cmd": ["run"]}"#;
+        assert_eq!(mask_env(raw, &env), r#"{"Env": ["PASSWORD=••••••••", "EMPTY="], "Cmd": ["run"]}"#);
+    }
 }
