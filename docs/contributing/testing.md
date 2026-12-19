@@ -4,7 +4,7 @@ Innovate separates fast offline unit and headless UI tests (which run everywhere
 
 ## Standard checks before pushing
 
-Run all three checks locally before opening or updating a pull request:
+Run `make check/all` before opening or updating a pull request. It runs these three:
 
 ```sh
 cargo fmt --all --check
@@ -17,9 +17,7 @@ CI (`.github/workflows/ci.yml`) runs these checks on `ubuntu-latest` with `--loc
 If you changed files in `docs/`, also run:
 
 ```sh
-cd docs
-npm ci
-npm run build
+make docs/build
 ```
 
 VitePress fails the build on any dead internal link or anchor.
@@ -43,7 +41,7 @@ Tests that talk to a real Docker Engine or a real .NET 11 Aspire AppHost are mar
 Run ignored tests explicitly when you have those tools running:
 
 ```sh
-cargo test --workspace -- --ignored
+make check/live
 ```
 
 **Strict isolation rule:** live tests and manual verification may only touch Docker containers, images, volumes, networks, or AppHosts that they created themselves. Never run prune commands or remove unrelated objects on a developer's machine.

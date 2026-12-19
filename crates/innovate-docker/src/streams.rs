@@ -482,6 +482,8 @@ fn emit_buffered_line(buf: &mut Vec<u8>, stderr: bool, out: &mut Vec<LogLine>) {
 pub struct LogCursor {
     stdout: StreamCursor,
     stderr: StreamCursor,
+    /// The oldest line seen on either, where a stream cut off in its very first line starts over.
+    first_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Default)]
@@ -499,23 +501,25 @@ impl LogCursor {
     }
 
     /// Gets ready for a replay, and returns the `since` to ask Docker for, in whole seconds. A stream
-    /// cut off mid-line is replayed from its own last line; `None` asks for everything again.
+    /// cut off mid-line is replayed from its own last line; `None`, before any line, starts afresh.
     pub fn prepare_reconnect(&mut self, unfinished: Unfinished) -> Option<i32> {
         self.stdout.prepare_replay();
         self.stderr.prepare_replay();
         let since = match unfinished {
             Unfinished { stdout: false, stderr: false } => self.stdout.last_at.max(self.stderr.last_at),
-            Unfinished { stdout: true, stderr: false } => self.stdout.last_at,
-            Unfinished { stdout: false, stderr: true } => self.stderr.last_at,
-            Unfinished { stdout: true, stderr: true } => self.stdout.last_at.min(self.stderr.last_at),
+            Unfinished { stdout: true, stderr: false } => self.stdout.last_at.or(self.first_at),
+            Unfinished { stdout: false, stderr: true } => self.stderr.last_at.or(self.first_at),
+            Unfinished { stdout: true, stderr: true } => self.stdout.last_at.or(self.first_at).min(self.stderr.last_at.or(self.first_at)),
         };
         i32::try_from(since?.as_second().max(0)).ok()
     }
 
     /// Whether `line` is new, rather than a replay from before the last reconnect.
     pub fn accept(&mut self, line: &LogLine) -> bool {
+        let Some(at) = line.at else { return true };
+        self.first_at = Some(self.first_at.map_or(at, |first| first.min(at)));
         let stream = if line.stderr { &mut self.stderr } else { &mut self.stdout };
-        line.at.is_none_or(|at| stream.accept(at, &line.text))
+        stream.accept(at, &line.text)
     }
 }
 
@@ -931,6 +935,21 @@ mod tests {
         assert!(!cursor.accept(&first));
         assert!(cursor.accept(&cut_off), "older than stderr, but never delivered");
         assert!(!cursor.accept(&newer_err));
+    }
+
+    #[test]
+    fn log_cursor_replays_a_stream_cut_off_in_its_first_line() {
+        let mut cursor = LogCursor::new();
+        assert_eq!(cursor.prepare_reconnect(Unfinished { stdout: true, stderr: false }), None);
+        let oldest = parse_log_line("2026-12-19T17:00:01Z oldest", true);
+        let newest = parse_log_line("2026-12-19T17:00:09Z newest", true);
+        assert!(cursor.accept(&oldest) && cursor.accept(&newest));
+
+        // Not the usual tail, which newer lines on stderr could have pushed the cut-off line out of.
+        let since = cursor.prepare_reconnect(Unfinished { stdout: true, stderr: false });
+        assert_eq!(since, oldest.at.and_then(|at| i32::try_from(at.as_second()).ok()));
+        assert!(cursor.accept(&parse_log_line("2026-12-19T17:00:05Z cut off", false)));
+        assert!(!cursor.accept(&oldest) && !cursor.accept(&newest));
     }
 
     #[test]

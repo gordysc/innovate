@@ -22,14 +22,17 @@ You can build, test, and iterate on Innovate's UI without installing Docker or .
 ```sh
 git clone https://github.com/gordysc/innovate.git
 cd innovate
-cargo run -p innovate -- --demo
+make app/demo
 ```
 
 To run against your real local Docker engine and Aspire tools:
 
 ```sh
-cargo run -p innovate
+make app/run   # a release build
+make app/dev   # a debug build with logs: quicker to rebuild, slower to run
 ```
+
+Run `make` to list every command, or `make app/help` for one section. The [Makefile](https://github.com/gordysc/innovate/blob/main/Makefile) prints each command as it runs it, so without `make` you can run the same ones yourself.
 
 Note that `Cargo.toml` sets `opt-level = 1` for dependencies in dev builds so Rune's renderer stays fast while workspace crates recompile quickly.
 
@@ -49,10 +52,8 @@ Note that `Cargo.toml` sets `opt-level = 1` for dependencies in dev builds so Ru
 The site in `docs/` uses VitePress:
 
 ```sh
-cd docs
-npm ci
-npm run dev      # local preview
-npm run build    # production build (fails on dead links)
+make docs/dev     # local preview
+make docs/build   # production build (fails on dead links)
 ```
 
 To regenerate screenshots from the app's demo scenes, see [Demo mode and snapshots](/contributing/demo-and-snapshots#regenerating-documentation-screenshots).

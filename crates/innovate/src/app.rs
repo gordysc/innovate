@@ -25,6 +25,7 @@ use crate::backend::Backend;
 use crate::console::Console;
 use crate::pages::{self, Pages};
 use crate::store;
+use crate::ui::chart::{Glide, Timeline};
 use crate::ui::dialogs::Confirm;
 use crate::ui::palette::Palette;
 
@@ -97,6 +98,8 @@ pub struct Docker {
     pub disk: Option<DiskUsage>,
     /// Recent samples by container ID, oldest first. Running containers only.
     pub stats: HashMap<String, VecDeque<StatsSample>>,
+    /// The time that charts of `stats` cover.
+    pub timeline: Timeline,
     /// Newest first.
     pub events: VecDeque<EngineEvent>,
     /// The last container inspected.
@@ -106,8 +109,8 @@ pub struct Docker {
 }
 
 impl Docker {
-    /// Two minutes of one-second samples.
-    pub const MAX_SAMPLES: usize = 120;
+    /// Two minutes of one-second samples, and a few to glide out of view.
+    pub const MAX_SAMPLES: usize = 130;
     const MAX_EVENTS: usize = 200;
 
     pub fn container(&self, id: &str) -> Option<&Container> {
@@ -274,6 +277,7 @@ pub struct App {
     /// The sidebar's AppHost picker is open.
     pub host_menu: bool,
     pub pages: Pages,
+    pub glide: Glide,
     watches: Watches,
     /// Latest normal (non-maximized, non-fullscreen) window size, written on close.
     window_size: Option<(f32, f32)>,
@@ -297,6 +301,7 @@ impl App {
             palette: Palette::default(),
             host_menu: false,
             pages: Pages::default(),
+            glide: Glide::default(),
             watches: Watches::default(),
             window_size: None,
             next_id: 1,
@@ -600,6 +605,7 @@ impl App {
                     }
                     history.push_back(sample);
                 }
+                self.docker.timeline = Timeline::covering(&self.docker.stats);
             }
             Event::ContainerDetails(details) => self.docker.container_details = Some(details),
             Event::ImageDetails(details) => self.docker.image_details = Some(details),

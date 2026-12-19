@@ -1,5 +1,6 @@
 //! The window: sidebar, toolbar, page and inspector, with dialogs and toasts above them.
 
+pub mod chart;
 pub mod dialogs;
 pub mod palette;
 pub mod toasts;

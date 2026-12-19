@@ -24,7 +24,7 @@ Click any row to jump straight to that AppHost, resource inspector, container de
 Below the attention band, Overview shows:
 
 - **Selected AppHost**: state, Aspire SDK version, PID, quick controls (**Dashboard**, **Restart**, **Stop**, or **Start**), and a proportional resource health bar linking to [Resources](/guides/resources) and error counts in [Structured logs](/guides/logs#structured-logs).
-- **Docker compute**: aggregate CPU percentage and memory usage across all running containers over the last two minutes, with hover inspection.
+- **Docker compute**: aggregate CPU percentage and memory usage across all running containers over the last two minutes. CPU is drawn as a five-second average, so one-second noise doesn't hide its shape; the figure above the chart is the latest reading. Hover to read both charts at the same moment.
 - **Busiest containers**: top 5 running containers ranked by current CPU usage (then memory), with inline sparklines. Clicking a row opens that container's [Stats tab](/guides/containers#stats).
 - **Disk usage**: total and reclaimable space across images, containers, volumes, and build cache, with a button to re-measure disk usage (`DockerCommand::MeasureDisk`). Clicking Images, Containers, or Volumes opens that page. When the build cache has reclaimable space, a **Prune** button appears beside **Build cache**; it asks for confirmation first, prunes unused build cache entries, and measures disk usage again afterwards.
 - **Recent activity**: the 8 most recent Docker engine events translated into plain English (such as container starts, health transitions, and image pulls). Click an event to open the object it refers to.

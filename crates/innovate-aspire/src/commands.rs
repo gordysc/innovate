@@ -118,16 +118,10 @@ pub async fn export_telemetry(tools: &ToolEnv, path: &str, output: &str) -> Resu
         return Err(CliError::Failed { message: "aspire export finished without creating the zip file.".into() });
     }
 
-    if let Err(err) = tokio::fs::rename(&staged, &dest).await {
-        // On Windows `rename` doesn't overwrite an existing file.
-        if dest.exists() && tokio::fs::remove_file(&dest).await.is_ok() {
-            tokio::fs::rename(&staged, &dest)
-                .await
-                .map_err(|e| CliError::Failed { message: format!("Couldn't replace {}: {e}", dest.display()) })?;
-        } else {
-            return Err(CliError::Failed { message: format!("Couldn't save export to {}: {err}", dest.display()) });
-        }
-    }
+    // This replaces a file that's already there, on Windows too, and leaves it alone if it fails.
+    tokio::fs::rename(&staged, &dest)
+        .await
+        .map_err(|err| CliError::Failed { message: format!("Couldn't save the export to {}: {err}", dest.display()) })?;
     guard.disarm();
     Ok(Some(format!("Exported to {trimmed}")))
 }

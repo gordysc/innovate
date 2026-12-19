@@ -2,7 +2,7 @@
 
 use innovate_core::docker::EngineStatus;
 use innovate_core::{DockerCommand, telemetry};
-use rune::{Color, El, Icon, Shape, TextEdit, Tx, canvas_with, col, el, icon, row, text};
+use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, ControlSize, DescriptionList, IconButton, IconButtonVariant, Kit, ScrollBar, Spinner,
     TextInput,
@@ -296,25 +296,6 @@ pub fn telemetry_gate(app: &App, k: &Kit) -> Option<El> {
         let reason = app.aspire.telemetry_error.as_ref()?;
         Some(empty(k, &icons::UNPLUG, "Telemetry isn't available", reason, None))
     })
-}
-
-// Charts
-
-/// A filled line through `values`, scaled from zero to `max`, or to the largest when `max` is zero.
-pub fn sparkline(values: &[f64], max: f64, colour: Color) -> El {
-    let max = if max > 0.0 { max } else { values.iter().copied().fold(0.0, f64::max) }.max(f64::EPSILON);
-    let fractions: Vec<f32> = values.iter().map(|v| (v / max).clamp(0.0, 1.0) as f32).collect();
-    canvas_with(move |[w, h], _| {
-        if fractions.len() < 2 {
-            return Shape::new();
-        }
-        let step = w / (fractions.len() - 1) as f32;
-        // Room for the stroke at the top and bottom edges.
-        let line: Vec<[f32; 2]> = fractions.iter().enumerate().map(|(i, f)| [i as f32 * step, h - 1.0 - f * (h - 2.0)]).collect();
-        let area: Vec<[f32; 2]> = [[0.0, h]].into_iter().chain(line.iter().copied()).chain([[w, h]]).collect();
-        Shape::new().fill(area, colour.alpha(0.14)).stroke(line, 1.25, colour)
-    })
-    .a11y_hidden()
 }
 
 /// How full something is, as a thin bar.

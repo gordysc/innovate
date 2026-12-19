@@ -200,6 +200,8 @@ struct BackendState {
     volumes: Vec<Volume>,
     volume_sizes: HashMap<String, u64>,
     disk_in_flight: bool,
+    /// Asked for during a measurement, which may have missed what just changed.
+    disk_again: bool,
     last_status: Option<EngineStatus>,
 }
 
@@ -215,6 +217,7 @@ impl BackendState {
             volumes: Vec::new(),
             volume_sizes: HashMap::new(),
             disk_in_flight: false,
+            disk_again: false,
             last_status: None,
         }
     }
@@ -234,6 +237,7 @@ impl BackendState {
         self.volumes.clear();
         self.volume_sizes.clear();
         self.disk_in_flight = false;
+        self.disk_again = false;
     }
 
     fn running_ids(&self) -> HashSet<String> {
@@ -486,6 +490,9 @@ async fn run_connected(conn: Connection, cmd_rx: &mut UnboundedReceiver<DockerCo
                             (state.events)(Event::Volumes(state.volumes.clone()));
                         }
                     }
+                    if std::mem::take(&mut state.disk_again) {
+                        trigger_disk_measure(&docker, conn_gen, &disk_tx, state, &mut tasks);
+                    }
                 }
             }
         }
@@ -607,6 +614,7 @@ fn trigger_disk_measure(
     tasks: &mut JoinSet<()>,
 ) {
     if state.disk_in_flight {
+        state.disk_again = true;
         return;
     }
     state.disk_in_flight = true;
@@ -770,6 +778,19 @@ fn command_op(cmd: &DockerCommand) -> Option<&Op> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn measuring_the_disk_again_waits_for_the_measurement_under_way() {
+        let docker = Docker::connect_with_http("http://127.0.0.1:9", 1, bollard::API_DEFAULT_VERSION).expect("a client");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut state = BackendState::new(Arc::new(|_| {}));
+        let mut tasks = JoinSet::new();
+        trigger_disk_measure(&docker, 1, &tx, &mut state, &mut tasks);
+        assert!(state.disk_in_flight && !state.disk_again);
+        trigger_disk_measure(&docker, 1, &tx, &mut state, &mut tasks);
+        assert!(state.disk_again, "a prune may have finished since the first began");
+        assert_eq!(tasks.len(), 1);
+    }
 
     #[test]
     fn refresh_scheduler_coalesces_to_one_in_flight_plus_one_queued() {

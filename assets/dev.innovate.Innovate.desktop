@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Innovate
+Comment=One native window for your Aspire apps and everything Docker
+Exec=innovate
+Icon=dev.innovate.Innovate
+Terminal=false
+Categories=Development;
+Keywords=aspire;docker;containers;dotnet;
+StartupWMClass=dev.innovate.Innovate
