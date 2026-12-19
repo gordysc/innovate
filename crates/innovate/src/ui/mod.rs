@@ -153,7 +153,7 @@ fn sidebar(app: &App, ui: &mut Ui) -> El {
         host_picker(app, ui),
         build(resources, Route::Resources),
         build(nav(Route::Console, &icons::CONSOLE), Route::Console),
-        build(failed(nav(Route::Logs, &icons::LOGS), aspire.errors()), Route::Logs),
+        build(failed(nav(Route::Logs, &icons::LOGS), aspire.error_count()), Route::Logs),
         build(nav(Route::Traces, &icons::TRACES), Route::Traces),
         build(nav(Route::Metrics, &icons::METRICS), Route::Metrics),
     ];

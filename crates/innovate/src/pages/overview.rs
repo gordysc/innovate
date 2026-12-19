@@ -2,7 +2,6 @@
 
 use innovate_core::aspire::{AppHostState, Condition, Resource, ResourceHealth, ToolStatus};
 use innovate_core::docker::{Container, ContainerState, DiskUsage, EngineEvent, EngineStatus, Health, StatsSample, Usage};
-use innovate_core::telemetry::Severity;
 use innovate_core::{AspireCommand, DockerCommand, OpId, format};
 use jiff::{SignedDuration, Timestamp};
 use rune::{Color, El, Tx, col, el, icon, row, text};
@@ -214,7 +213,7 @@ pub fn collect_problems(app: &App) -> Vec<Problem> {
     let mut log_groups: Vec<(String, String, usize, Timestamp)> = Vec::new();
     let recent = |at: Timestamp| app.now.duration_since(at) <= RECENT_ERRORS;
     // Logs arrive nearly in order, but not quite: a resource can report late, or leave out the time.
-    for entry in app.aspire.logs.iter().rev().filter(|l| l.severity >= Severity::Error && recent(l.at)) {
+    for entry in app.aspire.errors().rev().filter(|l| recent(l.at)) {
         if let Some(group) = log_groups.iter_mut().find(|(res, msg, _, _)| res == &entry.resource && msg == &entry.message) {
             group.2 += 1;
         } else if log_groups.len() < 5 {
@@ -808,9 +807,9 @@ fn condition_legend(counts: ConditionCounts, app: &App, k: &Kit) -> El {
             .on_press(|s: &mut App| s.navigate(Route::Resources))
             .build(k),
     );
-    if app.aspire.errors() > 0 {
+    if app.aspire.error_count() > 0 {
         links = links.child(
-            Link::new(format::count(app.aspire.errors(), "error log"))
+            Link::new(format::count(app.aspire.error_count(), "error log"))
                 .variant(LinkVariant::Danger)
                 .on_press(|s: &mut App| s.navigate(Route::Logs))
                 .build(k),
@@ -907,7 +906,7 @@ fn docker_compute_card(app: &App, k: &Kit, room: f32) -> El {
         let mem_limit = app.docker.engine.info().map(|i| format!("of {}", format::bytes(i.memory))).unwrap_or_default();
 
         let tokens = theme::tokens(k);
-        let live = |key, label| Chart::live(key, label, app.docker.timeline, &app.glide).hovered(page.hover);
+        let live = |key, label| Chart::live(key, label, app.docker.timeline, &app.glide, page.hover);
         let cpu_chart = live("overview-cpu", "CPU across all containers")
             .line("CPU", stats.cpu.clone(), tokens.docker)
             .least(5.0)
@@ -1227,7 +1226,7 @@ mod tests {
         app.aspire.app_hosts.retain(|h| h.state != AppHostState::Failed);
         app.aspire.resources.retain(|r| r.condition() != Condition::Failed);
         app.docker.containers.retain(|c| c.health != Some(Health::Unhealthy));
-        app.aspire.logs.clear();
+        app.aspire.clear_logs();
         app.changed();
         assert!(app.pages.overview.problems.is_empty());
     }
