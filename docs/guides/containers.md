@@ -50,7 +50,7 @@ Displays three sections:
 
 - **Environment**: every environment variable is masked as `••••••••` by default. Reveal individual keys with the eye icon, copy values directly, or click **Reveal all** / **Hide all**.
 - **Labels**: all container labels with per-row copy buttons.
-- **Raw JSON**: searchable output of `docker inspect` with line numbers and a **Copy JSON** button. Environment values in the viewer stay masked until **Reveal all** is active. Note that **Copy JSON** copies the complete raw inspect JSON.
+- **Raw JSON**: searchable output of `docker inspect` with line numbers and a **Copy JSON** button. Environment values stay masked until **Reveal all** is active, and **Copy JSON** copies what the viewer shows.
 
 ### Terminal
 

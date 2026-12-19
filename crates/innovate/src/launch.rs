@@ -118,13 +118,13 @@ pub fn run() {
     if rune::is_headless() {
         return rune::App::new(spec()).chrome(chrome).run();
     }
-    if std::env::args().any(|a| a == "--demo") {
-        return demo::engine::run(chrome);
-    }
 
     rune::set_app_id(APP_ID);
     if let Err(error) = rune::set_app_icon(ICON) {
         tracing::debug!(%error, "this system takes its icon from the installed app instead");
+    }
+    if std::env::args().any(|a| a == "--demo") {
+        return demo::engine::run(chrome);
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(runtime) => runtime,

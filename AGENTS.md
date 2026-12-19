@@ -25,8 +25,9 @@ The UI never does IO, and a backend never touches the UI.
   which every destructive action goes through with `App::ask`.
 - `theme.rs`: colours by meaning. Never write a colour literal in a page. `Tone` maps every kind of
   status to one set of colours, and a status always has words beside its colour.
-- `demo.rs`: a made-up machine that every page must look right with. `launch.rs` lists `SCENES`.
-  Add one for each state worth seeing.
+- `demo.rs`: a made-up machine that every page must look right with. `demo/engine.rs` answers its
+  commands, so a new command needs an answer there. `launch.rs` lists `SCENES`. Add one for each
+  state worth seeing.
 
 Operations: `app.start(key, "Stopping cache", |op| DockerCommand::Stop { op, id })`. The key marks
 its row busy (`app.busy(key)`), and a failure shows as a toast without more work.

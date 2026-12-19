@@ -47,6 +47,8 @@ jobs:
       # Only main saves, and every branch reads what it saved. Copies for each PR would push it out.
       - uses: Swatinem/rust-cache@v2
         with:
+          # FAST_BUILD's dependencies differ from the default profile's. Change this with it.
+          key: fast-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test $FAST_BUILD --workspace --locked
 

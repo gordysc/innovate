@@ -115,7 +115,11 @@ pub fn icon_button<M>(k: &Kit, glyph: &'static Icon, help: &str, act: impl rune:
 
 /// `body`, scrolling vertically with the kit's scroll bar, filling its parent.
 pub fn scroll(k: &Kit, key: &str, body: El) -> El {
-    ScrollBar::scroll_bar(col().key(key).w_full().h_full().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body), k)
+    // Centred, for a body that stops growing before a wide window does.
+    ScrollBar::scroll_bar(
+        col().key(key).w_full().h_full().min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false }).child(body),
+        k,
+    )
 }
 
 pub fn card(k: &Kit) -> El {
