@@ -1412,7 +1412,3 @@ mod tests {
         assert_eq!(app.pages.traces.waterfall_rows.len(), expected_spans);
     }
 }
-
-pub fn show_for_resource(app: &mut App, _name: &str) {
-    app.navigate(crate::app::Route::Traces);
-}

@@ -571,7 +571,3 @@ mod tests {
         assert!(after.len() > before.len());
     }
 }
-
-pub fn show_for_resource(app: &mut App, _name: &str) {
-    app.navigate(crate::app::Route::Console);
-}
