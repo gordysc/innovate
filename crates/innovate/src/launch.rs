@@ -34,6 +34,11 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("container-logs", |s| demo::open_container(s, crate::pages::containers::Tab::Logs)),
     ("container-stats", |s| demo::open_container(s, crate::pages::containers::Tab::Stats)),
     ("activity", demo::activity),
+    ("overview-healthy", demo::overview_healthy),
+    ("overview-first-run", demo::overview_first_run),
+    ("palette", demo::palette),
+    ("palette-search", demo::palette_search),
+    ("settings-notices", demo::settings_notices),
 ];
 
 pub fn spec() -> AppSpec<App> {

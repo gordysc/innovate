@@ -128,6 +128,54 @@ pub fn activity(app: &mut App) {
     );
 }
 
+/// Overview when nothing is failing or unhealthy.
+pub fn overview_healthy(app: &mut App) {
+    app.aspire.app_hosts.retain(|h| h.state != AppHostState::Failed);
+    app.aspire.resources.retain(|r| r.condition() != Condition::Failed);
+    for c in &mut app.docker.containers {
+        if c.health == Some(Health::Unhealthy) {
+            c.health = Some(Health::Healthy);
+        }
+    }
+    app.aspire.logs.retain(|l| l.severity < Severity::Error);
+    app.navigate(Route::Overview);
+}
+
+/// First run, before Docker or Aspire (.NET 11) is set up.
+pub fn overview_first_run(app: &mut App) {
+    app.apply(Event::Engine(EngineStatus::Unavailable {
+        error: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.".into(),
+        hint: "Start Docker Desktop or the Docker daemon, then check again.".into(),
+    }));
+    app.apply(Event::Tools(ToolStatus::Missing {
+        missing: ".NET 11 SDK and Aspire CLI".into(),
+        help: "Install the .NET 11 SDK and run `dotnet tool install -g aspire` to manage AppHosts.".into(),
+    }));
+    app.select_app_host(None);
+    app.apply(Event::AppHosts(Vec::new()));
+    app.navigate(Route::Overview);
+}
+
+/// Command palette open with recent items ready.
+pub fn palette(app: &mut App) {
+    app.navigate(Route::Overview);
+    app.palette.record_recent("page:Containers");
+    app.palette.record_recent("page:Logs");
+    app.palette.open_with("");
+}
+
+/// Command palette filtered by a fuzzy query with matched letters marked.
+pub fn palette_search(app: &mut App) {
+    app.navigate(Route::Overview);
+    app.palette.open_with("cache");
+}
+
+/// Settings with third-party notices expanded.
+pub fn settings_notices(app: &mut App) {
+    app.pages.settings.notices_open = true;
+    app.navigate(Route::Settings);
+}
+
 // Docker
 
 fn engine() -> EngineInfo {
