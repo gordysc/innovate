@@ -223,6 +223,7 @@ pub fn view(app: &App, c: &Container, k: &Kit) -> El {
                     .matches(inspect.json_active, inspect.json_matches.len())
                     .on_edit(|s: &mut App| &mut s.pages.containers.inspect.json_query)
                     .on_change(|s: &mut App, tx: &mut Tx| {
+                        s.pages.containers.inspect.json_active = None;
                         s.changed();
                         if let Some(row_key) = s
                             .pages

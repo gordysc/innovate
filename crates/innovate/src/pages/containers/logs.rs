@@ -134,6 +134,7 @@ pub fn view(app: &App, c: &Container, k: &Kit) -> El {
         .matches(logs.active, logs.matches.len())
         .on_edit(|s: &mut App| &mut s.pages.containers.logs.query)
         .on_change(move |s: &mut App, tx: &mut Tx| {
+            s.pages.containers.logs.active = None;
             s.changed();
             if let Some(console) = s.consoles.get(&find_source)
                 && let Some(first) = s.pages.containers.logs.matches.first()

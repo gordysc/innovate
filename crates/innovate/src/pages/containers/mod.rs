@@ -816,8 +816,10 @@ fn port_entries(ports: &[PortMapping]) -> Vec<PortEntry> {
             _ => port.container_port.to_string(),
         };
         let url = port.host_port.filter(|_| port.protocol == "tcp").map(|host| format!("http://localhost:{host}"));
-        if !shown.iter().any(|e| e.label == label) {
-            shown.push(PortEntry { label, url });
+        // The same numbers can be bound for TCP and UDP, and only TCP has a link to keep.
+        match shown.iter_mut().find(|e| e.label == label) {
+            Some(entry) => entry.url = entry.url.take().or(url),
+            None => shown.push(PortEntry { label, url }),
         }
     }
     shown
