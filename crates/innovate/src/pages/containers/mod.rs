@@ -950,10 +950,9 @@ fn stats(app: &App, c: &Container, k: &Kit) -> El {
     type Value = fn(&StatsSample) -> f64;
     // `least` keeps an idle container's line flat at the bottom, not climbing an axis of single bytes.
     let chart = |key, name: &str, value: String, least: f32, show: fn(f64) -> String, lines: &[(&str, Value)]| {
-        let chart = Chart::live(key, name, timeline, &app.glide)
+        let chart = Chart::live(key, name, timeline, &app.glide, app.pages.containers.stats_hover)
             .least(least)
             .format(show)
-            .hovered(app.pages.containers.stats_hover)
             .on_hover(|s: &mut App, at| s.pages.containers.stats_hover = at);
         let chart = lines.iter().zip(theme::tokens(k).series).fold(chart, |chart, ((line, value), colour)| {
             let values = timeline.values(history, value);

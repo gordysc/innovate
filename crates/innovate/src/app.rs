@@ -140,8 +140,10 @@ pub struct Aspire {
     /// The path of the AppHost every Aspire page shows.
     pub selected: Option<String>,
     pub resources: Vec<Resource>,
-    /// Structured logs, oldest first.
+    /// Structured logs, oldest first, with IDs that only grow.
     pub logs: VecDeque<LogEntry>,
+    /// Which of them are errors, so that asking doesn't mean going through them all.
+    error_ids: VecDeque<u64>,
     /// Newest first.
     pub traces: Vec<Trace>,
     /// Grows whenever spans arrive, since a span can change without changing any count.
@@ -179,13 +181,23 @@ impl Aspire {
         self.resources.iter().filter(|r| !r.hidden && r.condition() == Condition::Failed).count()
     }
 
-    pub fn errors(&self) -> usize {
-        self.logs.iter().filter(|l| l.severity >= Severity::Error).count()
+    pub fn error_count(&self) -> usize {
+        self.error_ids.len()
+    }
+
+    /// The logs that are errors, oldest first.
+    pub fn errors(&self) -> impl DoubleEndedIterator<Item = &LogEntry> {
+        self.error_ids.iter().filter_map(|id| self.logs.get(self.logs.binary_search_by_key(id, |l| l.id).ok()?))
+    }
+
+    pub fn clear_logs(&mut self) {
+        self.logs.clear();
+        self.error_ids.clear();
     }
 
     fn clear_session(&mut self) {
         self.resources.clear();
-        self.logs.clear();
+        self.clear_logs();
         self.traces.clear();
         self.instruments.clear();
         self.metric = None;
@@ -195,10 +207,20 @@ impl Aspire {
 
     fn push_logs(&mut self, entries: Vec<LogEntry>) {
         // Batches overlap when a stream reconnects, and IDs only grow.
-        let last = self.logs.back().map(|l| l.id);
-        self.logs.extend(entries.into_iter().filter(|e| last.is_none_or(|last| e.id > last)));
+        for entry in entries {
+            if self.logs.back().is_some_and(|last| entry.id <= last.id) {
+                continue;
+            }
+            if entry.severity >= Severity::Error {
+                self.error_ids.push_back(entry.id);
+            }
+            self.logs.push_back(entry);
+        }
         let excess = self.logs.len().saturating_sub(Self::MAX_LOGS);
         self.logs.drain(..excess);
+        if let Some(oldest) = self.logs.front().map(|l| l.id) {
+            self.error_ids.drain(..self.error_ids.partition_point(|id| *id < oldest));
+        }
     }
 
     /// Adds spans to their traces, rebuilding only the traces that grew.
@@ -572,7 +594,7 @@ impl App {
             Event::Resources { path, resources } if self.is_selected(&path) => self.aspire.resources = resources,
             Event::Logs { path, reset, entries } if self.is_selected(&path) => {
                 if reset {
-                    self.aspire.logs.clear();
+                    self.aspire.clear_logs();
                 }
                 self.aspire.telemetry_error = None;
                 self.aspire.push_logs(entries);
@@ -768,6 +790,20 @@ mod tests {
         aspire.push_logs(vec![log(1), log(2)]);
         aspire.push_logs(vec![log(2), log(3)]);
         assert_eq!(aspire.logs.iter().map(|l| l.id).collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn errors_leave_with_the_logs_they_are_in() {
+        let mut aspire = Aspire::default();
+        let log = |id| LogEntry { id, severity: if id % 4 == 0 { Severity::Error } else { Severity::Information }, ..LogEntry::default() };
+        let most = Aspire::MAX_LOGS as u64;
+        aspire.push_logs((1..=most).map(log).collect());
+        aspire.push_logs((most - 2..=most + 6).map(log).collect());
+        assert_eq!(aspire.errors().next().map(|l| l.id), Some(8));
+        assert_eq!(aspire.errors().next_back().map(|l| l.id), Some(most + 4));
+        assert_eq!(aspire.error_count(), aspire.logs.iter().filter(|l| l.severity >= Severity::Error).count());
+        aspire.clear_logs();
+        assert_eq!((aspire.error_count(), aspire.errors().count()), (0, 0));
     }
 
     #[test]

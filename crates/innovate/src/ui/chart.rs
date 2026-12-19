@@ -107,8 +107,9 @@ pub fn steady(values: &[f32]) -> Vec<f32> {
 pub struct Glide(RefCell<HashMap<&'static str, (Timeline, i64)>>);
 
 impl Glide {
-    /// How many seconds `key` has to slide to bring in what's new, or zero to just show it.
-    fn follow(&self, key: &'static str, now: Timeline) -> i64 {
+    /// How many seconds `key` has to slide to bring in what's new, or zero to just show it. A `held`
+    /// chart doesn't slide, nor make up for it when let go.
+    fn follow(&self, key: &'static str, now: Timeline, held: bool) -> i64 {
         let mut charts = self.0.borrow_mut();
         let (shown, step) = charts.entry(key).or_default();
         if *shown != now {
@@ -116,6 +117,9 @@ impl Glide {
             // Anything longer means the page was away, so there's nothing to continue from.
             *step = if shown.window == now.window && (1..=REACH).contains(&passed) { passed } else { 0 };
             *shown = now;
+        }
+        if held {
+            *step = 0;
         }
         *step
     }
@@ -191,13 +195,15 @@ impl Chart {
     }
 
     /// A chart of the last moments that moves as they pass. Its lines come from [`Timeline::values`].
-    pub fn live(key: &'static str, label: impl Into<String>, timeline: Timeline, glide: &Glide) -> Self {
-        let seconds = glide.follow(key, timeline);
+    /// It stays still under the pointer, so that what's `hovered` is what's read out.
+    pub fn live(key: &'static str, label: impl Into<String>, timeline: Timeline, glide: &Glide, hovered: Option<f32>) -> Self {
+        let seconds = glide.follow(key, timeline, hovered.is_some());
         Self {
             places: timeline.places(),
             marks: timeline.marks(),
             clock: Rc::new(move |i| timeline.clock(i)),
             slide: (seconds > 0).then_some(Slide { timeline, seconds }),
+            hovered,
             ..Self::new(key, label)
         }
     }
@@ -549,9 +555,21 @@ mod tests {
     fn it_glides_only_on_from_what_was_showing() {
         let glide = Glide::default();
         let at = |edge| Timeline { edge, window: 60 };
-        assert_eq!(glide.follow("cpu", at(100)), 0);
-        assert_eq!(glide.follow("cpu", at(101)), 1);
-        assert_eq!(glide.follow("cpu", at(101)), 1, "building the view again keeps the slide");
-        assert_eq!(glide.follow("cpu", at(190)), 0);
+        assert_eq!(glide.follow("cpu", at(100), false), 0);
+        assert_eq!(glide.follow("cpu", at(101), false), 1);
+        assert_eq!(glide.follow("cpu", at(101), false), 1, "building the view again keeps the slide");
+        assert_eq!(glide.follow("cpu", at(190), false), 0);
+    }
+
+    #[test]
+    fn it_stays_still_under_the_pointer() {
+        let glide = Glide::default();
+        let at = |edge| Timeline { edge, window: 60 };
+        glide.follow("cpu", at(100), false);
+        assert_eq!(glide.follow("cpu", at(101), false), 1);
+        assert_eq!(glide.follow("cpu", at(101), true), 0, "a slide under way stops");
+        assert_eq!(glide.follow("cpu", at(102), true), 0);
+        assert_eq!(glide.follow("cpu", at(102), false), 0, "leaving doesn't replay it");
+        assert_eq!(glide.follow("cpu", at(103), false), 1);
     }
 }
