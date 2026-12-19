@@ -23,7 +23,7 @@ to [gordysc.github.io/innovate](https://gordysc.github.io/innovate/).
   `fix(logs): keep the scroll position when filtering`. Pull requests are squashed, so the title
   becomes the commit.
 - Add a snapshot in light and dark for anything visible.
-- Greptile reviews every pull request. Answer what it finds: a fix, or why not.
+- A maintainer may ask Greptile to review your pull request. Answer what it finds: a fix, or why not.
 
 ## Tests against real tools
 
