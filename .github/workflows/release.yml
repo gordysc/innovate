@@ -1,0 +1,116 @@
+name: Release
+
+# Push a tag such as v0.1.0 to publish. Run by hand to build the packages without publishing.
+# macOS and Windows runners cost more, so only a run by hand that asks for them uses them.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      macos_and_windows:
+        description: Build for macOS and Windows instead of Linux (costlier runners)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-22.04 is the oldest offered, so the binaries run on older distributions too.
+        include: >-
+          ${{ fromJSON(inputs.macos_and_windows && '[
+            {"name":"macos-arm64","os":"macos-latest","target":"aarch64-apple-darwin","formats":"dmg,app-zip"},
+            {"name":"macos-x64","os":"macos-latest","target":"x86_64-apple-darwin","formats":"dmg,app-zip"},
+            {"name":"windows-x64","os":"windows-latest","target":"x86_64-pc-windows-msvc","formats":"win-setup,win-zip"}
+          ]' || '[
+            {"name":"linux-x64","os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","formats":"deb,appimage,tar-gz"},
+            {"name":"linux-arm64","os":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","formats":"deb,appimage,tar-gz"}
+          ]') }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag matches the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "innovate") | .version')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says $version"; exit 1; }
+
+      - name: Install Linux packages and appimagetool
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfuse2 file desktop-file-utils
+          arch=$(uname -m)
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage"
+          case "$arch" in
+            x86_64) sum=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 ;;
+            aarch64) sum=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158 ;;
+          esac
+          echo "$sum  $RUNNER_TEMP/appimagetool" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install the bundler at the Rune revision the app uses
+        shell: bash
+        run: |
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --git https://github.com/anomalyco/rune --rev "$rev" --locked rune-cli
+
+      - name: Bundle
+        shell: bash
+        env:
+          # An ad-hoc signature. Without any, Apple silicon says the app is damaged.
+          APPLE_SIGN_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: rune bundle -p innovate --target ${{ matrix.target }} --format ${{ matrix.formats }} --out-dir dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Innovate ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
