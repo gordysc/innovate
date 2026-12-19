@@ -76,6 +76,7 @@ pub fn events() -> Vec<Event> {
         Event::Logs { path: path(), reset: true, entries: logs() },
         Event::Spans { path: path(), reset: true, spans: spans() },
         Event::Instruments { path: path(), instruments: instruments() },
+        Event::Metric { path: path(), data: metric(&instruments()[0], 900) },
         Event::Doctor(doctor()),
         Event::Integrations(demo_integrations()),
     ]);
@@ -1139,7 +1140,7 @@ pub fn metric(instrument: &Instrument, seconds: u32) -> MetricData {
     const EVERY: i64 = 10;
     let count = i64::from(seconds) / EVERY;
     let ripple = |i: i64, phase: f64| ((i as f64 / 6.0 + phase).sin() + 1.4) / 2.4;
-    let point = |i: i64, value| MetricPoint { start: ago((count - i) * EVERY), end: ago((count - i - 1) * EVERY), value };
+    let point = |i: i64, value| MetricPoint { start: ago((count - i) * EVERY), end: ago((count - i - 1) * EVERY), value, reports: 1 };
     let routes: &[(&str, f64)] = match instrument.kind {
         InstrumentKind::Histogram => &[("/", 0.0), ("/products", 2.1)],
         _ => &[("", 0.0)],
@@ -1205,6 +1206,99 @@ fn doctor() -> Vec<DoctorCheck> {
             ..check("environment", "dev-certs", CheckStatus::Warning, "The HTTPS development certificate isn't fully trusted")
         },
     ]
+}
+
+pub fn console_paused(app: &mut App) {
+    app.navigate(Route::Console);
+    app.pages.console.timestamps = true;
+    app.pages.console.follow = false;
+    app.pages.console.query.replace_text_recorded("products");
+    app.changed();
+}
+
+pub fn console_empty(app: &mut App) {
+    app.navigate(Route::Console);
+    app.consoles.clear();
+    app.changed();
+}
+
+pub fn logs_inspector(app: &mut App) {
+    app.navigate(Route::Logs);
+    if let Some(err) = app.aspire.logs.iter_mut().rev().find(|l| l.severity == Severity::Error) {
+        err.attributes.push((
+            "exception.stacktrace".into(),
+            "RabbitMQ.Client.Exceptions.PublishException: The broker did not confirm the message in time.\n   at Shop.Basket.Broker.PublishAsync(OrderPlaced evt, CancellationToken ct) in Broker.cs:line 84\n   at Shop.Basket.CheckoutEndpoint.HandleAsync(CheckoutRequest req) in CheckoutEndpoint.cs:line 41".into(),
+        ));
+        let id = err.id;
+        app.pages.logs.attr_filters.push(crate::pages::logs::AttrFilter::new("BasketId", crate::pages::logs::AttrOp::Equals, "8812"));
+        app.pages.logs.open = Some(id);
+        app.pages.logs.table.select(id.to_string());
+    }
+    app.changed();
+}
+
+pub fn logs_paused(app: &mut App) {
+    app.navigate(Route::Logs);
+    let cap = app.aspire.logs.back().map(|e| e.id.saturating_sub(14));
+    app.pages.logs.paused = true;
+    app.pages.logs.paused_max_id = cap;
+    app.changed();
+}
+
+pub fn logs_unavailable(app: &mut App) {
+    app.navigate(Route::Logs);
+    app.apply(Event::TelemetryUnavailable {
+        path: SHOP.into(),
+        reason: "Could not reach the Aspire dashboard telemetry endpoint on https://localhost:17143. Check that the AppHost is running."
+            .into(),
+    });
+}
+
+pub fn trace_waterfall(app: &mut App) {
+    // Pick the checkout trace with error spans and attach a sample span link so every inspector section shows.
+    let target_trace = trace_id(3);
+    let linked_trace = trace_id(0);
+    if let Some(trace) = app.aspire.traces.iter_mut().find(|t| t.id == target_trace)
+        && let Some((span, _)) = trace.spans.get_mut(2)
+        && span.links.is_empty()
+    {
+        span.links.push(SpanLink { trace_id: linked_trace, span_id: format!("{:016x}", 1) });
+    }
+    let span_id = format!("{:016x}", 303);
+    crate::pages::traces::show_trace(app, &target_trace, Some(&span_id));
+}
+
+pub fn traces_empty(app: &mut App) {
+    app.navigate(Route::Traces);
+    app.apply(Event::Spans { path: SHOP.into(), reset: true, spans: Vec::new() });
+}
+
+pub fn metrics_counter(app: &mut App) {
+    app.navigate(Route::Metrics);
+    if let Some(inst) = app.aspire.instruments.iter().find(|i| i.kind == InstrumentKind::Counter).cloned() {
+        app.pages.metrics.selected = Some(inst.id.clone());
+        app.pages.metrics.counter_mode = crate::pages::metrics::data::CounterMode::Rate;
+        app.apply(Event::Metric { path: SHOP.into(), data: metric(&inst, 900) });
+    }
+}
+
+pub fn metrics_gauge(app: &mut App) {
+    app.navigate(Route::Metrics);
+    if let Some(inst) = app.aspire.instruments.iter().find(|i| i.kind == InstrumentKind::Gauge).cloned() {
+        app.pages.metrics.selected = Some(inst.id.clone());
+        app.apply(Event::Metric { path: SHOP.into(), data: metric(&inst, 900) });
+    }
+}
+
+pub fn metrics_loading(app: &mut App) {
+    app.navigate(Route::Metrics);
+    app.aspire.metric = None;
+    app.changed();
+}
+
+pub fn metrics_empty(app: &mut App) {
+    app.navigate(Route::Metrics);
+    app.apply(Event::Instruments { path: SHOP.into(), instruments: Vec::new() });
 }
 
 fn demo_integrations() -> Vec<Integration> {
