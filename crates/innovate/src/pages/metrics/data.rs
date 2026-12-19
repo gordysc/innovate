@@ -318,82 +318,92 @@ pub fn extract_facets(data: &MetricData) -> Vec<AttributeFacet> {
 
 // Bucketing & chart/table series construction
 
+/// How the user chose to look at an instrument.
+#[derive(Clone, Copy, Debug)]
+pub struct PlotView<'a> {
+    pub window_seconds: u32,
+    pub split_by: &'a SplitBy,
+    pub counter_mode: CounterMode,
+    pub histogram_mode: HistogramMode,
+}
+
 /// Computes chart series and table rows for `instrument` and `data`, applying attribute filters,
-/// splitting/aggregation, kind-specific modes and uniform time bucketing.
+/// splitting/aggregation, kind-specific modes and even time bucketing.
 pub fn build_metric_plot(
     instrument: &Instrument,
     data: &MetricData,
     attr_filters: &BTreeMap<String, String>,
-    split_by: &SplitBy,
-    counter_mode: CounterMode,
-    histogram_mode: HistogramMode,
+    view: &PlotView<'_>,
 ) -> MetricPlot {
     let matching: Vec<&MetricSeries> =
         data.series.iter().filter(|s| attr_filters.iter().all(|(fk, fv)| s.attributes.iter().any(|(k, v)| k == fk && v == fv))).collect();
-
-    if matching.is_empty() {
+    let Some(grid) = Grid::covering(matching.iter().flat_map(|s| &s.points), view.window_seconds) else {
         return MetricPlot::default();
-    }
-
-    // Collect every unique point end-timestamp across matching series.
-    let mut times: Vec<Timestamp> = matching.iter().flat_map(|s| s.points.iter().map(|p| p.end)).collect();
-    times.sort();
-    times.dedup();
-    if times.is_empty() {
-        return MetricPlot::default();
-    }
-
-    // Uniformly bucket timestamps when there are more than MAX_BUCKETS points.
-    let (buckets, bucket_dt_secs) = make_buckets(&times);
-    let tz = TimeZone::system();
-    let labels: Vec<String> = buckets.iter().map(|ts| ts.to_zoned(tz.clone()).strftime("%H:%M:%S").to_string()).collect();
-
-    // Group matching series according to SplitBy.
-    let groups = group_series(&matching, split_by);
+    };
+    let labels = grid.labels();
+    let groups = group_series(&matching, view.split_by);
 
     match instrument.kind {
         InstrumentKind::Gauge | InstrumentKind::UpDownCounter => {
-            build_gauge_plot(instrument, &groups, &buckets, &labels, instrument.kind == InstrumentKind::UpDownCounter)
+            build_gauge_plot(instrument, &groups, &grid, &labels, instrument.kind == InstrumentKind::UpDownCounter)
         }
-        InstrumentKind::Counter => build_counter_plot(instrument, &groups, &buckets, &labels, bucket_dt_secs, counter_mode),
-        InstrumentKind::Histogram => build_histogram_plot(instrument, &groups, &buckets, &labels, histogram_mode),
+        InstrumentKind::Counter => build_counter_plot(instrument, &groups, &grid, &labels, view.counter_mode),
+        InstrumentKind::Histogram => build_histogram_plot(instrument, &groups, &grid, &labels, view.histogram_mode),
     }
 }
 
-fn make_buckets(sorted_times: &[Timestamp]) -> (Vec<Timestamp>, f64) {
-    if sorted_times.len() <= MAX_BUCKETS {
-        let dt = if sorted_times.len() >= 2 {
-            (sorted_times.last().unwrap_or(&sorted_times[0]).duration_since(sorted_times[0]).as_secs_f64()
-                / (sorted_times.len() - 1) as f64)
-                .max(1.0)
-        } else {
-            10.0
-        };
-        return (sorted_times.to_vec(), dt);
-    }
-    let first = sorted_times[0];
-    let last = sorted_times[sorted_times.len() - 1];
-    let span = last.duration_since(first).as_secs_f64().max(1.0);
-    let step = span / (MAX_BUCKETS - 1) as f64;
-    let buckets = (0..MAX_BUCKETS)
-        .map(|i| {
-            let secs = (i as f64 * step).round() as i64;
-            first + SignedDuration::from_secs(secs)
-        })
-        .collect();
-    (buckets, step.max(1.0))
+/// Even slices of time, so the chart's x axis is true however irregular the points are.
+struct Grid {
+    origin: Timestamp,
+    /// Seconds in each bucket.
+    step: f64,
+    len: usize,
 }
 
-fn bucket_index(ts: Timestamp, buckets: &[Timestamp]) -> usize {
-    match buckets.binary_search(&ts) {
-        Ok(i) => i,
-        Err(0) => 0,
-        Err(i) if i >= buckets.len() => buckets.len() - 1,
-        Err(i) => {
-            let before = ts.duration_since(buckets[i - 1]).abs();
-            let after = buckets[i].duration_since(ts).abs();
-            if before <= after { i - 1 } else { i }
+impl Grid {
+    fn covering<'a>(points: impl Iterator<Item = &'a MetricPoint> + Clone, window_seconds: u32) -> Option<Self> {
+        let end = points.clone().map(|p| p.end).max()?;
+        let start = points.clone().map(|p| p.start).min()?.max(end - SignedDuration::from_secs(i64::from(window_seconds)));
+        let span = end.duration_since(start).as_secs_f64();
+        // Whole reporting intervals, or a steady counter would look uneven.
+        let interval = points.map(|p| p.first_reported().duration_since(p.start).as_secs_f64()).filter(|s| *s > 0.0).fold(span, f64::min);
+        let interval = interval.max(1.0);
+        let step = (span / MAX_BUCKETS as f64 / interval).ceil().max(1.0) * interval;
+        // The slack keeps a few stray milliseconds from adding a bucket of their own.
+        let len = ((span / step - 0.05).ceil().max(1.0) as usize).min(MAX_BUCKETS);
+        Some(Self { origin: end - SignedDuration::from_secs_f64(step * len as f64), step, len })
+    }
+
+    fn labels(&self) -> Vec<String> {
+        let tz = TimeZone::system();
+        (1..=self.len)
+            .map(|b| self.origin + SignedDuration::from_secs_f64(self.step * b as f64))
+            .map(|end| end.to_zoned(tz.clone()).strftime("%H:%M:%S").to_string())
+            .collect()
+    }
+
+    /// Where `at` is, counted in buckets.
+    fn position(&self, at: Timestamp) -> f64 {
+        at.duration_since(self.origin).as_secs_f64() / self.step
+    }
+
+    /// The bucket holding the moment `at`, if it isn't before the first. Each holds its end, not its start.
+    fn bucket(&self, at: Timestamp) -> Option<usize> {
+        let position = self.position(at);
+        (position > 0.0).then(|| (position.ceil() as usize - 1).min(self.len - 1))
+    }
+
+    /// The buckets between `from` and `to`, with the seconds spent in each.
+    fn overlaps(&self, from: Timestamp, to: Timestamp) -> Vec<(usize, f64)> {
+        let (start, end) = (self.position(from).max(0.0), self.position(to).min(self.len as f64));
+        if from >= to {
+            // A moment still counts, if only just.
+            return self.bucket(to).map(|b| (b, f64::EPSILON)).into_iter().collect();
         }
+        (start as usize..self.len)
+            .map(|b| (b, (end.min(b as f64 + 1.0) - start.max(b as f64)) * self.step))
+            .take_while(|(_, seconds)| *seconds > 0.0)
+            .collect()
     }
 }
 
@@ -423,8 +433,16 @@ fn group_series<'a>(series: &[&'a MetricSeries], split_by: &SplitBy) -> Vec<(Str
             } else {
                 BTreeSet::new()
             };
+            let mut uses: BTreeMap<String, BTreeSet<&[(String, String)]>> = BTreeMap::new();
+            for s in series {
+                uses.entry(series_label(s, &varying)).or_default().insert(&s.attributes);
+            }
             for &s in series {
-                let label = series_label(s, &varying);
+                let mut label = series_label(s, &varying);
+                // `region=west` and `zone=west` both shorten to `west`, yet they're different series.
+                if uses.get(&label).is_some_and(|same| same.len() > 1) {
+                    label = s.attributes.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" · ");
+                }
                 map.entry(label).or_default().push(s);
             }
         }
@@ -472,11 +490,11 @@ fn newest_first(mut rows: Vec<(usize, ValueRow)>) -> Vec<ValueRow> {
 fn build_gauge_plot(
     instrument: &Instrument,
     groups: &[(String, Vec<&MetricSeries>)],
-    buckets: &[Timestamp],
+    grid: &Grid,
     labels: &[String],
     sum_merge: bool,
 ) -> MetricPlot {
-    let n = buckets.len();
+    let n = grid.len;
     let multi = groups.len() > 1;
     let mut chart_series = Vec::with_capacity(groups.len());
     let mut rows: Vec<(usize, ValueRow)> = Vec::new();
@@ -485,17 +503,18 @@ fn build_gauge_plot(
         let mut sums = vec![0.0_f64; n];
         let mut counts = vec![0_usize; n];
         for s in members {
-            let mut per_series = vec![(0.0_f64, 0_usize); n];
+            let mut per_series = vec![(0.0_f64, 0.0_f64); n];
             for p in &s.points {
                 if let MetricValue::Number(v) = p.value {
-                    let b = bucket_index(p.end, buckets);
-                    per_series[b].0 += v;
-                    per_series[b].1 += 1;
+                    for (b, seconds) in grid.overlaps(p.start, p.end) {
+                        per_series[b].0 += v * seconds;
+                        per_series[b].1 += seconds;
+                    }
                 }
             }
-            for (b, (sv, sc)) in per_series.into_iter().enumerate() {
-                if sc > 0 {
-                    sums[b] += sv / sc as f64;
+            for (b, (weighted, seconds)) in per_series.into_iter().enumerate() {
+                if seconds > 0.0 {
+                    sums[b] += weighted / seconds;
                     counts[b] += 1;
                 }
             }
@@ -529,12 +548,11 @@ fn build_gauge_plot(
 fn build_counter_plot(
     instrument: &Instrument,
     groups: &[(String, Vec<&MetricSeries>)],
-    buckets: &[Timestamp],
+    grid: &Grid,
     labels: &[String],
-    default_dt: f64,
     mode: CounterMode,
 ) -> MetricPlot {
-    let n = buckets.len();
+    let n = grid.len;
     let multi = groups.len() > 1;
     let mut chart_series = Vec::with_capacity(groups.len());
     let mut rows: Vec<(usize, ValueRow)> = Vec::new();
@@ -546,32 +564,32 @@ fn build_counter_plot(
         let mut rate_seen = vec![false; n];
 
         for s in members {
-            let mut prev: Option<(Timestamp, f64)> = None;
+            // Before its first report a counter was zero.
+            let mut prev = 0.0;
             let mut latest_in_bucket: Vec<Option<f64>> = vec![None; n];
             let mut s_delta = vec![0.0_f64; n];
             let mut s_dt = vec![0.0_f64; n];
             for p in &s.points {
                 let MetricValue::Number(v) = p.value else { continue };
-                let b = bucket_index(p.end, buckets);
-                latest_in_bucket[b] = Some(v);
-                if let Some((prev_ts, prev_v)) = prev {
-                    let dv = if v >= prev_v { v - prev_v } else { v.max(0.0) };
-                    let dt = p.end.duration_since(prev_ts).as_secs_f64().max(1.0);
-                    s_delta[b] += dv;
-                    s_dt[b] += dt;
-                } else {
-                    let dt = p.end.duration_since(p.start).as_secs_f64().max(default_dt);
-                    s_delta[b] += v.max(0.0);
-                    s_dt[b] += dt;
+                for (b, seconds) in grid.overlaps(p.start, p.end) {
+                    latest_in_bucket[b] = Some(v);
+                    s_dt[b] += seconds;
                 }
-                prev = Some((p.end, v));
+                // A lower value means the counter started over.
+                let increase = if v >= prev { v - prev } else { v.max(0.0) };
+                let changed_by = p.first_reported();
+                let took = changed_by.duration_since(p.start).as_secs_f64();
+                for (b, seconds) in grid.overlaps(p.start, changed_by) {
+                    s_delta[b] += if took > 0.0 { increase * seconds / took } else { increase };
+                }
+                prev = v;
             }
             for b in 0..n {
                 if let Some(v) = latest_in_bucket[b] {
                     total_per_bucket[b] += v;
                     total_seen[b] = true;
                 }
-                if s_dt[b] > 0.0 {
+                if s_dt[b] > f64::EPSILON {
                     rate_per_bucket[b] += s_delta[b] / s_dt[b];
                     rate_seen[b] = true;
                 }
@@ -625,11 +643,11 @@ fn histogram_delta(prev: Option<&MetricPoint>, curr: &MetricPoint) -> Option<(Ve
 fn build_histogram_plot(
     instrument: &Instrument,
     groups: &[(String, Vec<&MetricSeries>)],
-    buckets: &[Timestamp],
+    grid: &Grid,
     labels: &[String],
     mode: HistogramMode,
 ) -> MetricPlot {
-    let n = buckets.len();
+    let n = grid.len;
     let multi = groups.len() > 1;
     let mut chart_series = Vec::new();
     let mut rows: Vec<(usize, ValueRow)> = Vec::new();
@@ -643,8 +661,9 @@ fn build_histogram_plot(
         for s in members {
             let mut prev: Option<&MetricPoint> = None;
             for p in &s.points {
-                if let Some((dc, bounds, total)) = histogram_delta(prev, p) {
-                    let b = bucket_index(p.end, buckets);
+                if let Some(b) = grid.bucket(p.first_reported())
+                    && let Some((dc, bounds, total)) = histogram_delta(prev, p)
+                {
                     if bucket_counts[b].is_empty() {
                         bucket_counts[b] = dc;
                         bucket_bounds[b] = bounds;
@@ -725,6 +744,60 @@ mod tests {
     use super::*;
     use crate::demo;
 
+    fn view(split_by: &SplitBy, counter_mode: CounterMode, histogram_mode: HistogramMode) -> PlotView<'_> {
+        PlotView { window_seconds: 300, split_by, counter_mode, histogram_mode }
+    }
+
+    fn at(second: i64) -> Timestamp {
+        Timestamp::from_second(1_700_000_000 + second).expect("in range")
+    }
+
+    fn instrument(kind: InstrumentKind) -> Instrument {
+        let id = InstrumentId { resource: "api".into(), meter: "m".into(), name: "n".into() };
+        Instrument { id, kind, unit: String::new(), description: String::new() }
+    }
+
+    fn number(start: i64, end: i64, reports: u32, value: f64) -> MetricPoint {
+        MetricPoint { start: at(start), end: at(end), value: MetricValue::Number(value), reports }
+    }
+
+    fn data(series: Vec<(&[(&str, &str)], Vec<MetricPoint>)>) -> MetricData {
+        let series = series.into_iter().map(|(attributes, points)| MetricSeries {
+            attributes: attributes.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+            points,
+        });
+        MetricData { series: series.collect(), ..MetricData::default() }
+    }
+
+    #[test]
+    fn merged_points_fill_the_time_they_cover() {
+        let data = data(vec![(&[], vec![number(0, 40, 40, 2.0), number(40, 60, 20, 8.0)])]);
+        let view = view(&SplitBy::Combined, CounterMode::Rate, HistogramMode::Count);
+        let plot = build_metric_plot(&instrument(InstrumentKind::Gauge), &data, &BTreeMap::new(), &view);
+        let values = &plot.series[0].values;
+        assert_eq!((values.len(), values[0], values[39], values[40], values[59]), (60, 2.0, 2.0, 8.0, 8.0));
+    }
+
+    #[test]
+    fn counters_rise_when_first_reported_and_then_rest() {
+        // 10 more within the first second of a minute, after a baseline from before the window.
+        let data = data(vec![(&[], vec![number(-400, -240, 160, 500.0), number(-240, 60, 300, 510.0)])]);
+        let view = view(&SplitBy::Combined, CounterMode::Rate, HistogramMode::Count);
+        let plot = build_metric_plot(&instrument(InstrumentKind::Counter), &data, &BTreeMap::new(), &view);
+        let values = &plot.series[0].values;
+        assert_eq!((values.len(), values[0], values[1]), (60, 2.0, 0.0));
+        assert!(values[1..].iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn series_that_shorten_to_the_same_name_stay_apart() {
+        let points = || vec![number(0, 10, 10, 1.0)];
+        let data = data(vec![(&[("region", "west")], points()), (&[("zone", "west")], points())]);
+        let view = view(&SplitBy::All, CounterMode::Rate, HistogramMode::Count);
+        let plot = build_metric_plot(&instrument(InstrumentKind::Gauge), &data, &BTreeMap::new(), &view);
+        assert_eq!(plot.series.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["region=west", "zone=west"]);
+    }
+
     #[test]
     fn formats_ucum_units_for_people() {
         assert_eq!(format_unit_value(128_000_000.0, "By"), "128 MB");
@@ -767,18 +840,19 @@ mod tests {
             start: base + SignedDuration::from_secs(s - 10),
             end: base + SignedDuration::from_secs(s),
             value: MetricValue::Number(v),
+            reports: 1,
         };
         let data = MetricData {
             id: inst.id.clone(),
             series: vec![MetricSeries { attributes: vec![], points: vec![pt(10, 10.0), pt(20, 30.0), pt(30, 5.0)] }],
         };
-        let rate = build_metric_plot(&inst, &data, &BTreeMap::new(), &SplitBy::All, CounterMode::Rate, HistogramMode::Percentiles);
+        let rate = build_metric_plot(&inst, &data, &BTreeMap::new(), &view(&SplitBy::All, CounterMode::Rate, HistogramMode::Percentiles));
         assert_eq!(rate.series.len(), 1);
         assert!((rate.series[0].values[0] - 1.0).abs() < 1e-4);
         assert!((rate.series[0].values[1] - 2.0).abs() < 1e-4);
         assert!((rate.series[0].values[2] - 0.5).abs() < 1e-4);
 
-        let total = build_metric_plot(&inst, &data, &BTreeMap::new(), &SplitBy::All, CounterMode::Total, HistogramMode::Percentiles);
+        let total = build_metric_plot(&inst, &data, &BTreeMap::new(), &view(&SplitBy::All, CounterMode::Total, HistogramMode::Percentiles));
         assert_eq!(total.series[0].values, [10.0, 30.0, 5.0]);
     }
 
@@ -792,7 +866,8 @@ mod tests {
         assert!(facets.iter().any(|f| f.key == "http.route" && f.values.len() == 2));
 
         // Combined percentiles produces p50, p90, p99 with p50 <= p90 <= p99.
-        let combined = build_metric_plot(hist, &data, &BTreeMap::new(), &SplitBy::Combined, CounterMode::Rate, HistogramMode::Percentiles);
+        let combined =
+            build_metric_plot(hist, &data, &BTreeMap::new(), &view(&SplitBy::Combined, CounterMode::Rate, HistogramMode::Percentiles));
         assert_eq!(combined.series.len(), 3);
         for i in 0..combined.labels.len() {
             let (a, b, c) = (combined.series[0].values[i], combined.series[1].values[i], combined.series[2].values[i]);
@@ -804,7 +879,7 @@ mod tests {
         // Filtering to one route yields 1 series in Count view.
         let mut filter = BTreeMap::new();
         filter.insert("http.route".into(), "/products".into());
-        let count_plot = build_metric_plot(hist, &data, &filter, &SplitBy::All, CounterMode::Rate, HistogramMode::Count);
+        let count_plot = build_metric_plot(hist, &data, &filter, &view(&SplitBy::All, CounterMode::Rate, HistogramMode::Count));
         assert_eq!(count_plot.series.len(), 1);
         assert!(count_plot.is_count);
         assert!(!count_plot.rows.is_empty());

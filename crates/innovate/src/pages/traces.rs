@@ -149,8 +149,7 @@ struct ListSyncKey {
     len: usize,
     first_id: Option<String>,
     last_id: Option<String>,
-    total_spans: usize,
-    total_errors: usize,
+    revision: u64,
     resource_count: usize,
     resource: Option<String>,
     query: String,
@@ -164,6 +163,7 @@ struct ListSyncKey {
 struct WaterfallSyncKey {
     trace_id: Option<String>,
     span_count: usize,
+    revision: u64,
     collapsed_version: u64,
 }
 
@@ -260,16 +260,13 @@ pub fn sync(app: &mut App) {
     }
     // Rows are indexes, and new traces go in front, so they need rebuilding while paused too.
     {
-        let total_spans: usize = traces.iter().map(|t| t.spans.len()).sum();
-        let total_errors: usize = traces.iter().map(|t| t.errors).sum();
         let sort = app.pages.traces.table.sort().map(|(c, d)| (c.to_owned(), d));
         let key = ListSyncKey {
             host: app.aspire.selected.clone(),
             len: traces.len(),
             first_id: traces.first().map(|t| t.id.clone()),
             last_id: traces.last().map(|t| t.id.clone()),
-            total_spans,
-            total_errors,
+            revision: app.aspire.traces_revision,
             resource_count: app.aspire.resources.len(),
             resource: app.pages.traces.resource.clone(),
             query: app.pages.traces.query.text.clone(),
@@ -329,6 +326,7 @@ pub fn sync(app: &mut App) {
     let wf_key = WaterfallSyncKey {
         trace_id: open_trace.clone(),
         span_count: trace_span_count,
+        revision: app.aspire.traces_revision,
         collapsed_version: app.pages.traces.collapsed_version,
     };
     if app.pages.traces.waterfall_key.as_ref() != Some(&wf_key) {

@@ -836,7 +836,7 @@ pub fn metric(instrument: &Instrument, seconds: u32) -> MetricData {
     const EVERY: i64 = 10;
     let count = i64::from(seconds) / EVERY;
     let ripple = |i: i64, phase: f64| ((i as f64 / 6.0 + phase).sin() + 1.4) / 2.4;
-    let point = |i: i64, value| MetricPoint { start: ago((count - i) * EVERY), end: ago((count - i - 1) * EVERY), value };
+    let point = |i: i64, value| MetricPoint { start: ago((count - i) * EVERY), end: ago((count - i - 1) * EVERY), value, reports: 1 };
     let routes: &[(&str, f64)] = match instrument.kind {
         InstrumentKind::Histogram => &[("/", 0.0), ("/products", 2.1)],
         _ => &[("", 0.0)],

@@ -294,10 +294,21 @@ pub struct MetricSeries {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MetricPoint {
-    /// When the value was first and last reported: unchanged values are merged into one point.
+    /// The end of the point before, or when measuring began.
     pub start: Timestamp,
+    /// When the value was last reported. Unchanged values are merged into one point.
     pub end: Timestamp,
     pub value: MetricValue,
+    /// How many reports were merged, evenly spaced from `start` to `end`.
+    pub reports: u32,
+}
+
+impl MetricPoint {
+    /// When the value was first reported, so whatever changed did so between `start` and this.
+    pub fn first_reported(&self) -> Timestamp {
+        let nanos = self.end.duration_since(self.start).as_nanos() / i128::from(self.reports.max(1));
+        self.start + SignedDuration::from_nanos_i128(nanos)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

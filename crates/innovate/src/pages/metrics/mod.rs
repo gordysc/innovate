@@ -13,7 +13,7 @@ use rune_kit::{
 };
 
 use self::data::{
-    AttributeFacet, CounterMode, HistogramMode, MetricPlot, ResourceGroup, SplitBy, WINDOWS, build_metric_plot, extract_facets,
+    AttributeFacet, CounterMode, HistogramMode, MetricPlot, PlotView, ResourceGroup, SplitBy, WINDOWS, build_metric_plot, extract_facets,
     format_compact_number, format_rate_axis, format_rate_value, format_unit_axis, format_unit_value, group_instruments, human_unit_name,
     kind_label, kind_short,
 };
@@ -49,7 +49,11 @@ struct PlotSyncKey {
     split_by: SplitBy,
     counter_mode: CounterMode,
     histogram_mode: HistogramMode,
+    window_seconds: u32,
 }
+
+/// Rows shown before the user asks for all of them.
+const FIRST_ROWS: usize = 40;
 
 pub struct State {
     pub query: TextEdit,
@@ -67,6 +71,8 @@ pub struct State {
     pub attr_pickers: HashMap<String, SelectState>,
     pub paused: bool,
     pub chart_hover: Option<usize>,
+    /// Shows every row of the values table.
+    pub all_rows: bool,
     pub groups: Vec<ResourceGroup>,
     pub facets: Vec<AttributeFacet>,
     pub plot: MetricPlot,
@@ -92,6 +98,7 @@ impl Default for State {
             attr_pickers: HashMap::new(),
             paused: false,
             chart_hover: None,
+            all_rows: false,
             groups: Vec::new(),
             facets: Vec::new(),
             plot: MetricPlot::default(),
@@ -108,7 +115,7 @@ pub fn show_for_resource(app: &mut App, name: &str) {
     let first = app.aspire.instruments.iter().find(|i| i.id.resource == display).map(|i| i.id.clone());
     let page = &mut app.pages.metrics;
     page.resource_filter = Some(display);
-    if page.selected.as_ref().is_none_or(|id| first.as_ref().is_some_and(|f| f.resource != id.resource)) {
+    if page.selected.as_ref().is_none_or(|id| page.resource_filter.as_ref() != Some(&id.resource)) {
         select_instrument_state(page, first);
     }
     page.list_key = None;
@@ -125,6 +132,7 @@ fn select_instrument_state(page: &mut State, id: Option<InstrumentId>) {
         page.attr_pickers.clear();
         page.split_by = SplitBy::Combined;
         page.chart_hover = None;
+        page.all_rows = false;
         page.plot_key = None;
     }
 }
@@ -206,6 +214,7 @@ pub fn sync(app: &mut App) {
         split_by: app.pages.metrics.split_by.clone(),
         counter_mode: app.pages.metrics.counter_mode,
         histogram_mode: app.pages.metrics.histogram_mode,
+        window_seconds: app.pages.metrics.window_seconds,
     };
     if app.pages.metrics.plot_key.as_ref() == Some(&plot_key) {
         return;
@@ -222,7 +231,13 @@ pub fn sync(app: &mut App) {
         {
             page.split_by = SplitBy::Combined;
         }
-        page.plot = build_metric_plot(inst, metric_data, &page.attr_filters, &page.split_by, page.counter_mode, page.histogram_mode);
+        let view = PlotView {
+            window_seconds: page.window_seconds,
+            split_by: &page.split_by,
+            counter_mode: page.counter_mode,
+            histogram_mode: page.histogram_mode,
+        };
+        page.plot = build_metric_plot(inst, metric_data, &page.attr_filters, &view);
         if page.chart_hover.is_some_and(|i| i >= page.plot.labels.len()) {
             page.chart_hover = None;
         }
@@ -764,7 +779,8 @@ fn values_table_card(app: &App, k: &Kit) -> El {
     }
 
     let mut body = col().w_full();
-    for (ri, r) in plot.rows.iter().take(40).enumerate() {
+    let shown = if app.pages.metrics.all_rows { plot.rows.len() } else { plot.rows.len().min(FIRST_ROWS) };
+    for (ri, r) in plot.rows.iter().take(shown).enumerate() {
         let mut line = row()
             .key(format!("mrow-{ri}"))
             .w_full()
@@ -784,18 +800,33 @@ fn values_table_card(app: &App, k: &Kit) -> El {
         body = body.child(line);
     }
 
+    if plot.rows.len() > FIRST_ROWS {
+        let all = app.pages.metrics.all_rows;
+        let label = if all { "Show fewer rows".to_owned() } else { format!("Show all {} rows", format::thousands(plot.rows.len())) };
+        body = body.child(
+            row().w_full().padding(6.0).justify_center().child(
+                Button::new(label)
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.pages.metrics.all_rows = !s.pages.metrics.all_rows)
+                    .build(k)
+                    .key("metric-rows-toggle"),
+            ),
+        );
+    }
+
     col()
         .key("metric-values-section")
         .w_full()
         .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(widgets::heading(k, "Values"))
-                .child(el().grow(1.0))
-                .child(widgets::muted(k, format!("{} shown", format::count(plot.rows.len().min(40), "row")))),
-        )
+        .child(row().w_full().center_y().child(widgets::heading(k, "Values")).child(el().grow(1.0)).child(widgets::muted(
+            k,
+            if shown < plot.rows.len() {
+                format!("{shown} of {} rows", format::thousands(plot.rows.len()))
+            } else {
+                format::count(shown, "row")
+            },
+        )))
         .child(widgets::card(k).w_full().child(head).child(body))
 }
 
