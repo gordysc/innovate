@@ -302,7 +302,7 @@ pub fn aggregate_stats(stats: &HashMap<String, VecDeque<StatsSample>>) -> Aggreg
     for i in 0..len {
         let back = len - 1 - i;
         let ts = longest[longest.len() - 1 - back].at;
-        labels.push(ts.to_zoned(tz.clone()).strftime("%H:%M:%S").to_string());
+        labels.push(ts.to_zoned_datetime(tz.clone()).strftime("%H:%M:%S").to_string());
         let mut cpu_sum = 0.0_f64;
         let mut mem_sum = 0_u64;
         for history in stats.values() {
